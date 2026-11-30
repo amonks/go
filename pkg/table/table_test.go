@@ -63,7 +63,8 @@ func TestCellsCarryNoControlSequences(t *testing.T) {
 // Printable keeps what multi-line text needs and nothing a terminal
 // would act on: C0 controls but newline and tab, DEL, the C1 controls,
 // and bytes that aren't UTF-8 (a lone 0x9b is CSI to an 8-bit
-// terminal) become U+FFFD; a CRLF is a newline.
+// terminal) become U+FFFD, one for each byte as PrintableStyled and a
+// cell replace them; a CRLF is a newline.
 func TestPrintable(t *testing.T) {
 	for in, want := range map[string]string{
 		"plain text":               "plain text",
@@ -74,6 +75,8 @@ func TestPrintable(t *testing.T) {
 		"\x1b[2J\x00\x7f":          "\ufffd[2J\ufffd\ufffd",
 		"c1 \u009b31m and \u0085":  "c1 \ufffd31m and \ufffd",
 		"raw \x9b byte":            "raw \ufffd byte",
+		"cut short \xe2\x82":       "cut short \ufffd\ufffd",
+		"a run \xff\xfe\x80":       "a run \ufffd\ufffd\ufffd",
 		"unicode stays: café ✓ 漢字": "unicode stays: café ✓ 漢字",
 	} {
 		if got := Printable(in); got != want {
@@ -105,6 +108,138 @@ func TestPrintableStyled(t *testing.T) {
 	} {
 		if got := PrintableStyled(in); got != want {
 			t.Errorf("PrintableStyled(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A cut cell fits its width measured whole, and is cut between
+// characters as a reader sees them: a variation selector makes ☺ two
+// columns though each of its runes alone is narrower, and a joined emoji
+// or a letter with its accent is kept whole or not at all.
+func TestTruncateCellToWidthMeasuresClusters(t *testing.T) {
+	for _, c := range []struct {
+		in    string
+		width int
+		want  string
+	}{
+		{"☺\ufe0f☺\ufe0f☺\ufe0f", 5, "☺\ufe0f..."},
+		{"☺\ufe0f\x1b[31", 4, "..."},
+		// A joined emoji is one character: it is kept whole or not at
+		// all, never cut after its joiner.
+		{"👨\u200d👩abcd", 5, "👨\u200d👩..."},
+		{"e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301", 5, "e\u0301e\u0301..."},
+	} {
+		got := TruncateCellToWidth(c.in, c.width)
+		if got != c.want || CellWidth(got) > c.width {
+			t.Errorf("TruncateCellToWidth(%q, %d) = %q (width %d), want %q", c.in, c.width, got, CellWidth(got), c.want)
+		}
+	}
+}
+
+// A table is a line for the headers, if there are any, and one per row,
+// whatever the shape: a headerless table prints every row, an empty cell
+// is an empty line's worth of column, and a short row is padded with
+// empty cells.
+func TestFormatPrintsEveryRow(t *testing.T) {
+	defer OverrideViewportWidth(func() int { return 0 })()
+	for _, c := range []struct {
+		headers []string
+		rows    [][]string
+		want    string
+	}{
+		{nil, [][]string{{"r1", "y"}, {"r2", "z"}, {"r3", "z"}}, "r1  y\nr2  z\nr3  z\n"},
+		{[]string{""}, [][]string{{""}}, "\n\n"},
+		{[]string{"A", "B"}, [][]string{{"x"}, {"yy", "zzz", "w"}}, "A   B     \nx         \nyy  zzz  w\n"},
+		{[]string{"A"}, nil, "A\n"},
+		{nil, nil, ""},
+	} {
+		if got := Format(c.headers, c.rows); got != c.want {
+			t.Errorf("Format(%q, %q) = %q, want %q", c.headers, c.rows, got, c.want)
+		}
+	}
+}
+
+// Sized to a terminal, a table is widened and narrowed column by column
+// as lipgloss's table did when it laid these out — its byte-for-byte
+// output for this cc-shaped listing, wider than the table and narrower,
+// cut cells ending in a one-column ellipsis.
+func TestFormatSizesColumnsAsItAlwaysHas(t *testing.T) {
+	headers := []string{"STATE", "UPDATED", "BRANCH", "MODEL", "SCHEDULE", "ID", "TITLE"}
+	rows := [][]string{
+		{"running", "2m ago", "main", "opus", "-", "a1b2c3d4e5f6", "table: Printable and PrintableStyled"},
+		{"idle", "1h ago", "feature/x", "sonnet", "daily", "0f9e8d7c6b5a", "frontmatter: quote keys"},
+	}
+	width := 0
+	defer OverrideViewportWidth(func() int { return width })()
+	for _, c := range []struct {
+		width int
+		want  string
+	}{
+		{120, "STATE         UPDATED       BRANCH        MODEL         SCHEDULE      ID            TITLE                               \nrunning       2m ago        main          opus          -             a1b2c3d4e5f6  table: Printable and PrintableStyled\nidle          1h ago        feature/x     sonnet        daily         0f9e8d7c6b5a  frontmatter: quote keys             \n"},
+		{60, "STATE    UPDATED  BRANCH   MODEL   SCHE…  ID       TITLE    \nrunning  2m ago   main     opus    -      a1b2c3…  table: P…\nidle     1h ago   featur…  sonnet  daily  0f9e8d…  frontmat…\n"},
+		{40, "ST…  UP…  BRA…  MOD…  SCH…  ID    TITLE \nru…  2m…  main  opus  -     a1b…  table…\nid…  1h…  fea…  son…  dai…  0f9…  front…\n"},
+	} {
+		width = c.width
+		if got := Format(headers, rows); got != c.want {
+			t.Errorf("at width %d:\n%q\nwant\n%q", c.width, got, c.want)
+		}
+	}
+}
+
+// A cell can join the padding beside it — a variation selector opening
+// it makes the space before it a two-column emoji, a prepended mark
+// closing it swallows the space after — which no cell's own width says;
+// sized to a terminal, each line is still exactly its width, cut at the
+// edge or filled out, and a style is closed only where one is left set,
+// beside styled neighbours too. A zero-width cell in a column of no width
+// is dropped rather than left to join the padding before it.
+func TestFormatFillsLinesAroundJoiningCells(t *testing.T) {
+	width := 0
+	defer OverrideViewportWidth(func() int { return width })()
+	for _, cells := range [][]string{
+		{"a", "b", "\ufe0f"},
+		{"\x1b[31ma\x1b[0m", "\ufe0f"},
+		{"\x1b[31ma\x1b[0m", "\ufe0fb"},
+		{"\ufe0fa", "\x1b[1mb\x1b[0m"},
+		{"x\u0600", "b"},
+		{"\x1b[1mx\u0600\x1b[0m", "\x1b[31mb\x1b[0m"},
+	} {
+		for width = 1; width <= 8; width++ {
+			out := Format(cells, [][]string{cells})
+			for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+				if w := displayWidth(line); w != width {
+					t.Errorf("%q at width %d: line %q is %d wide", cells, width, line, w)
+				}
+				styled := false
+				for _, seq := range sgrSeq.FindAllString(line, -1) {
+					if endsStyles(seq) && !styled {
+						t.Errorf("%q at width %d: line %q closes a style nothing set", cells, width, line)
+					}
+					styled = !endsStyles(seq)
+				}
+				if styled {
+					t.Errorf("%q at width %d: line %q leaves a style set", cells, width, line)
+				}
+			}
+		}
+	}
+	width = 2
+	if got := Format([]string{"\x1b[31ma\x1b[0m", "\ufe0f"}, nil); got != "  \n" {
+		t.Errorf("a zero-width cell in a column of no width: %q", got)
+	}
+}
+
+// Sized to a terminal, a cell is cut by the measure its column is sized
+// by, so a keycap emoji never runs a line past the terminal.
+func TestFormatCutsCellsToTheirColumns(t *testing.T) {
+	width := 0
+	defer OverrideViewportWidth(func() int { return width })()
+	for _, width = range []int{2, 3, 4, 8} {
+		out := Format([]string{"ID"}, [][]string{{"1\ufe0f\u20e3a"}, {"1\ufe0f\u20e3 first fix the build"}})
+		for line := range strings.SplitSeq(strings.TrimSuffix(out, "\n"), "\n") {
+			if w := displayWidth(line); w != width {
+				t.Errorf("at width %d, line %q is %d wide in %q", width, line, w, out)
+			}
 		}
 	}
 }

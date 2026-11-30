@@ -1,21 +1,27 @@
-// Package table renders aligned, borderless tables for CLI output.
-//
-// It wraps charmbracelet/lipgloss/table with sensible defaults:
-// no borders, automatic terminal width detection, ANSI-aware
-// column sizing, and cell normalization (tabs/newlines → spaces,
-// control characters other than SGR styling made visible). Printable
-// is the same terminal-safety for text a CLI prints outside a table,
-// and PrintableStyled the same again for text whose SGR styling is kept.
+// Package table renders aligned, borderless tables for CLI output: no
+// borders, automatic terminal width detection, column sizing and cutting
+// by one measure of display width (charmbracelet/x/ansi's, ANSI-aware and
+// by grapheme cluster), and cell normalization (tabs/newlines → spaces,
+// control characters other than SGR styling made visible). It sizes
+// columns as lipgloss's table does but lays tables out itself: lipgloss's
+// table drops a headerless table's last row, panics on an SGR of more
+// than 32 parameters, and cuts cells by a measure of its own that a
+// keycap emoji runs past. Printable is the same terminal-safety for text
+// a CLI prints outside a table, and PrintableStyled the same again for
+// text whose SGR styling is kept.
 package table
 
 import (
+	"math"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/lipgloss/table"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"golang.org/x/term"
 )
 
@@ -77,53 +83,201 @@ func (b *Builder) String() string {
 	return Format(b.headers, b.rows)
 }
 
-// Format renders headers and rows as an aligned table.
+// Format renders headers and rows as an aligned table: a line for the
+// headers, when there are any, and one for each row; each column as wide
+// as its widest cell (by CellWidth), every cell padded to it, and two
+// spaces between columns. A row shorter than the others is padded with
+// empty cells.
+//
+// Sized to a terminal, every line is exactly its width. A table that is
+// narrower is widened and one that is wider narrowed a column at a time,
+// as lipgloss's table sizes its columns (fit), and a cell wider than its
+// column is cut to it with a one-column ellipsis ("…"), by the measure
+// the column was sized by, so a cut cell never runs past its column.
 func Format(headers []string, rows [][]string) string {
-	normalizedHeaders := make([]string, len(headers))
-	for i, header := range headers {
-		normalizedHeaders[i] = normalizeCell(header)
+	var table [][]string
+	if len(headers) > 0 {
+		table = append(table, headers)
+	}
+	table = append(table, rows...)
+	columns := 0
+	for _, row := range table {
+		columns = max(columns, len(row))
+	}
+	if columns == 0 {
+		return strings.Repeat("\n", len(table))
 	}
 
-	normalizedRows := make([][]string, 0, len(rows))
-	columnCount := len(normalizedHeaders)
-	for _, row := range rows {
-		normalizedRow := make([]string, len(row))
-		for i, cell := range row {
-			normalizedRow[i] = normalizeCell(cell)
-		}
-		normalizedRows = append(normalizedRows, normalizedRow)
-		if len(normalizedRow) > columnCount {
-			columnCount = len(normalizedRow)
-		}
-	}
-
-	builder := table.New().
-		Headers(normalizedHeaders...).
-		Rows(normalizedRows...).
-		BorderTop(false).
-		BorderBottom(false).
-		BorderLeft(false).
-		BorderRight(false).
-		BorderHeader(false).
-		BorderColumn(false).
-		BorderRow(false).
-		Wrap(false).
-		StyleFunc(func(_, col int) lipgloss.Style {
-			if columnCount > 1 && col < columnCount-1 {
-				return lipgloss.NewStyle().PaddingRight(columnPadding)
+	cells := make([][]string, len(table))
+	widths := make([]int, columns)
+	for i, row := range table {
+		cells[i] = make([]string, columns)
+		for j := range cells[i] {
+			if j < len(row) {
+				cells[i][j] = normalizeCell(row[j])
 			}
-			return lipgloss.NewStyle()
-		})
-
-	if width := viewportWidth(); width > 0 {
-		builder.Width(width)
+			widths[j] = max(widths[j], displayWidth(cells[i][j]))
+		}
+	}
+	// A column's padding is part of its width while the table is fitted
+	// to a terminal.
+	padding := make([]int, columns)
+	for j := range columns - 1 {
+		padding[j] = columnPadding
+		widths[j] += columnPadding
+	}
+	width := viewportWidth()
+	if width > 0 {
+		fit(widths, medians(cells), width)
 	}
 
-	output := builder.String()
-	if !strings.HasSuffix(output, "\n") {
-		output += "\n"
+	var b strings.Builder
+	for _, row := range cells {
+		var line strings.Builder
+		for j, cell := range row {
+			switch content := max(widths[j]-padding[j], 0); {
+			case content == 0:
+				// Not even a zero-width character: one opening a
+				// column would join the padding before it.
+				cell = ""
+			case displayWidth(cell) > content:
+				cell = cutCell(cell, content, columnEllipsis)
+			}
+			line.WriteString(cell)
+			line.WriteString(strings.Repeat(" ", widths[j]-displayWidth(cell)))
+		}
+		out := line.String()
+		if width > 0 {
+			out = fitLine(out, width)
+		}
+		b.WriteString(out)
+		b.WriteByte('\n')
 	}
-	return output
+	return b.String()
+}
+
+// columnEllipsis ends a cell Format cuts to its column: one column wide,
+// where TruncateCell's "..." is three.
+const columnEllipsis = "…"
+
+// fitLine makes a line exactly width columns wide. Measured cell by cell
+// it is; measured whole it can differ where a cell's text joins the
+// padding beside it — a variation selector opening a cell makes the
+// space before it a two-column emoji, a prepended mark (U+0600) closing
+// one swallows the space after it — and then the terminal's edge cuts
+// it, or spaces fill it out.
+func fitLine(line string, width int) string {
+	if displayWidth(line) > width {
+		line = truncateVisible(line, width)
+		if seqs := sgrSeq.FindAllString(line, -1); len(seqs) > 0 && !endsStyles(seqs[len(seqs)-1]) {
+			line += sgrReset
+		}
+	}
+	// A prepended mark at the end swallows the first space added.
+	for range 2 {
+		if short := width - displayWidth(line); short > 0 {
+			line += strings.Repeat(" ", short)
+		}
+	}
+	return line
+}
+
+// sgrSeq matches a well-formed SGR sequence, as sgrLen reads one.
+var sgrSeq = regexp.MustCompile(`\x1b\[[0-9;:]*m`)
+
+// endsStyles reports whether an SGR sequence ends every style.
+func endsStyles(seq string) bool { return seq == sgrReset || seq == "\x1b[m" }
+
+// medians are each column's median cell width, over the rows after the
+// first, which lipgloss's table leaves out of it (the header, or a
+// headerless table's first row).
+func medians(cells [][]string) []int {
+	out := make([]int, len(cells[0]))
+	for j := range out {
+		var ws []int
+		for _, row := range cells[1:] {
+			ws = append(ws, displayWidth(row[j]))
+		}
+		slices.Sort(ws)
+		switch n := len(ws); {
+		case n == 0:
+		case n%2 == 0:
+			out[j] = (ws[n/2-1] + ws[n/2]) / 2
+		default:
+			out[j] = ws[n/2]
+		}
+	}
+	return out
+}
+
+// fit widens or narrows the column widths, one column at a time, until
+// they sum to width, as lipgloss's table resizes its columns — the rule
+// this package's tables were laid out by before it laid them out itself,
+// kept so a table prints as it did. An empty column is never resized. A
+// table is widened at its narrowest column (the first of equals). It is
+// narrowed first at its widest column while that is at least half the
+// width; then at the column furthest above its median cell, while that
+// is not the first column; then at its widest.
+func fit(widths, medians []int, width int) {
+	total := 0
+	for _, w := range widths {
+		total += w
+	}
+	for total < width {
+		j, narrowest := 0, math.MaxInt
+		for k, w := range widths {
+			if w != 0 && w < narrowest {
+				j, narrowest = k, w
+			}
+		}
+		widths[j]++
+		total++
+	}
+	narrowWidest := func(veryWideOnly bool) {
+		for total > width {
+			j, widest := -1, math.MinInt
+			for k, w := range widths {
+				if w != 0 && w > widest && (!veryWideOnly || w >= width/2) {
+					j, widest = k, w
+				}
+			}
+			if j < 0 {
+				return
+			}
+			widths[j]--
+			total--
+		}
+	}
+	narrowWidest(true)
+	for total > width {
+		j, furthest := -1, 0
+		for k, w := range widths {
+			if diff := w - medians[k]; w != 0 && diff > 0 && diff > furthest {
+				j, furthest = k, diff
+			}
+		}
+		if j <= 0 {
+			break
+		}
+		widths[j]--
+		total--
+	}
+	narrowWidest(false)
+}
+
+// cutCell is cell cut to max columns, between characters, ending in
+// tail, with the styling the cut passed over kept — the bytes lipgloss's
+// table wrote for a cell it cut, by the measure every width here is in.
+func cutCell(cell string, max int, tail string) string {
+	if displayWidth(cell) <= max {
+		return cell
+	}
+	if max < displayWidth(tail) {
+		return ""
+	}
+	kept := truncateVisible(cell, max-displayWidth(tail))
+	styling := strings.Join(sgrSeq.FindAllString(cell[len(kept):], -1), "")
+	return normalizeCell(kept + tail + styling)
 }
 
 // TruncateCell limits cell width while preserving visible characters.
@@ -146,14 +300,16 @@ func TruncateCellToWidth(value string, max int) string {
 		return truncateVisible(cellEllipsis, max)
 	}
 
-	maxVisible := max - ellipsisWidth
-	// Normalized again so a style the cut dropped the reset of is
-	// closed.
-	return normalizeCell(truncateVisible(value, maxVisible) + cellEllipsis)
+	// The longest start of the cell, cut between characters, that leaves
+	// room for the ellipsis. Its clusters are measured as displayWidth
+	// measures the whole, and a dot of the ellipsis can only join the
+	// last of them narrower (a prepended mark), so the cell fits.
+	// Normalized again so a style the cut dropped the reset of is closed.
+	return normalizeCell(truncateVisible(value, max-ellipsisWidth) + cellEllipsis)
 }
 
 func displayWidth(value string) int {
-	return lipgloss.Width(stripANSICodes(value))
+	return ansi.StringWidth(stripANSICodes(value))
 }
 
 // normalizeCell makes a cell one line that is safe to print. A cell is
@@ -231,7 +387,11 @@ func Printable(s string) string {
 	if clean {
 		return s
 	}
-	s = strings.ToValidUTF8(strings.ReplaceAll(s, "\r\n", "\n"), "\ufffd")
+	// strings.Map hands the mapping each byte that isn't UTF-8 as its
+	// own RuneError and writes U+FFFD for it: one per byte, as
+	// PrintableStyled and a cell replace them, where strings.ToValidUTF8
+	// would write one for a whole run.
+	s = strings.ReplaceAll(s, "\r\n", "\n")
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {
 			return '\ufffd'
@@ -282,48 +442,42 @@ func PrintableStyled(s string) string {
 	return b.String()
 }
 
+// truncateVisible keeps the longest start of a normalized cell whose
+// visible text fits max columns, cut only between grapheme clusters —
+// never inside a joined emoji or a letter and its accent — with the
+// styling that comes before the cut.
 func truncateVisible(value string, max int) string {
-	if max <= 0 {
+	if max < 0 {
 		return ""
 	}
-
-	var builder strings.Builder
-	visible := 0
+	// The visible text, and where each of its bytes sits in value: a
+	// cluster can span a style change, so the cut is found in the text
+	// a reader sees and made in value.
+	var visible strings.Builder
+	var at []int
 	for i := 0; i < len(value); {
-		if value[i] == '\x1b' {
-			end := i + 1
-			if end < len(value) && value[end] == '[' {
-				end++
-				for end < len(value) && value[end] != 'm' {
-					end++
-				}
-				if end < len(value) {
-					end++
-				}
-				builder.WriteString(value[i:end])
-				i = end
-				continue
-			}
-		}
-		r, size := utf8.DecodeRuneInString(value[i:])
-		if r == utf8.RuneError && size == 1 {
-			if visible >= max {
-				break
-			}
-			builder.WriteByte(value[i])
-			visible++
-			i++
+		if n := sgrLen(value[i:]); n > 0 {
+			i += n
 			continue
 		}
-		width := lipgloss.Width(string(r))
-		if visible+width > max {
+		visible.WriteByte(value[i])
+		at = append(at, i)
+		i++
+	}
+	text := visible.String()
+	cut, width := 0, 0
+	for clusters := graphemes.FromString(text); clusters.Next(); {
+		w := ansi.StringWidth(clusters.Value())
+		if width+w > max {
 			break
 		}
-		builder.WriteRune(r)
-		visible += width
-		i += size
+		width += w
+		cut = clusters.End()
 	}
-	return builder.String()
+	if cut == len(text) {
+		return value
+	}
+	return value[:at[cut]]
 }
 
 func stripANSICodes(input string) string {
