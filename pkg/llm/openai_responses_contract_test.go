@@ -65,7 +65,7 @@ func TestResponsesRequestStatelessAndThinking(t *testing.T) {
 		effort string
 		valid  bool
 	}{
-		{"gpt-5.6-sol", ThinkingOff, "none", true}, {"gpt-5.6-sol", ThinkingMedium, "medium", true}, {"gpt-5.6-sol", ThinkingMinimal, "", false}, {"gpt-6-astra", ThinkingOff, "", false}, {"gpt-6-astra", ThinkingHigh, "high", true}, {"gpt-4.1", ThinkingOff, "", true}, {"gpt-4.1", ThinkingHigh, "", false}, {"unknown", ThinkingOff, "", false},
+		{"gpt-5.6-sol", ThinkingOff, "none", true}, {"gpt-5.6-sol", ThinkingMedium, "medium", true}, {"gpt-5.6-sol", ThinkingMinimal, "", false}, {"gpt-6-astra", ThinkingOff, "", false}, {"gpt-6-astra", ThinkingHigh, "high", true}, {"unknown", ThinkingOff, "", false},
 	} {
 		t.Run(tc.model+string(tc.level), func(t *testing.T) {
 			req, err := convertToResponsesRequest(Model{ID: tc.model}, Request{}, StreamOptions{ThinkingLevel: tc.level})
@@ -141,20 +141,22 @@ func TestResponsesIncompleteToolArgumentsRemainUnexecutable(t *testing.T) {
 }
 
 func TestResponsesCapabilitySnapshotsAndTemperature(t *testing.T) {
-	for _, id := range []string{"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-sol-2026-08-01", "gpt-4.1-mini"} {
+	for _, id := range []string{"gpt-5.6", "gpt-5.6-sol", "gpt-5.6-sol-2026-08-01", "gpt-5.4-mini"} {
 		m := Model{ID: id, API: APIOpenAIResponses}
 		if !m.SupportsToolChoice() || !m.SupportsThinkingLevel(ThinkingOff) {
 			t.Errorf("%s missing documented capability", id)
 		}
 	}
-	// gpt-4.1-nano, o1, o3-mini and o4-mini shut down on 2026-10-23,
-	// snapshots included: https://developers.openai.com/api/docs/deprecations
+	// A family OpenAI has shut down, or scheduled to, is gone, snapshots
+	// included: https://developers.openai.com/api/docs/deprecations
 	// GPT-5.2 Pro and 5.4 Pro have no structured outputs, and GPT-5.5 Pro
-	// and o3-pro don't stream, so neither can serve a request this
-	// adapter makes; chat-latest names whatever ChatGPT runs this week.
+	// doesn't stream, so neither can serve a request this adapter makes;
+	// chat-latest names whatever ChatGPT runs this week.
 	for _, id := range []string{"text-embedding-3-small", "gpt-5.6-unknown", "gpt-5.6-sol-made-up",
 		"gpt-5.2-pro", "gpt-5.4-pro", "gpt-5.5-pro", "gpt-5.5-pro-2026-04-23", "o3-pro", "o3-pro-2025-06-10", "chat-latest",
-		"gpt-4.1-nano", "gpt-4.1-nano-2025-04-14", "o1", "o1-2024-12-17", "o3-mini", "o3-mini-2025-01-31", "o4-mini", "o4-mini-2025-04-16"} {
+		"gpt-4.1-nano", "gpt-4.1-nano-2025-04-14", "o1", "o1-2024-12-17", "o3-mini", "o3-mini-2025-01-31", "o4-mini", "o4-mini-2025-04-16",
+		"gpt-5", "gpt-5-2025-08-07", "gpt-5-mini", "gpt-5-nano", "gpt-5-pro", "gpt-5-pro-2025-10-06", "o3", "o3-2025-04-16",
+		"gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini-2025-04-14", "gpt-5.1", "gpt-5.3-codex", "gpt-5.4-nano"} {
 		m := Model{ID: id, API: APIOpenAIResponses}
 		if m.SupportsToolChoice() || m.SupportsThinkingLevel(ThinkingOff) {
 			t.Errorf("%s invented capability", id)
@@ -166,6 +168,10 @@ func TestResponsesCapabilitySnapshotsAndTemperature(t *testing.T) {
 	}
 	if _, err := convertToResponsesRequest(Model{ID: "gpt-5.2"}, Request{}, StreamOptions{ThinkingLevel: ThinkingHigh, Temperature: &temp}); err == nil {
 		t.Fatal("reasoning sampling accepted")
+	}
+	// With its reasoning off, a family that can stop reasoning samples.
+	if req, err := convertToResponsesRequest(Model{ID: "gpt-5.2"}, Request{}, StreamOptions{ThinkingLevel: ThinkingOff, Temperature: &temp}); err != nil || req.Temperature == nil || *req.Temperature != temp {
+		t.Fatalf("sampling with reasoning off: %+v, %v", req.Temperature, err)
 	}
 }
 
@@ -260,47 +266,29 @@ func TestResponsesGPT6SolAndLuna(t *testing.T) {
 	}
 }
 
-// The families the GPT-6 tests leave out, at the efforts each page
-// states. GPT-5 Pro "defaults to (and only supports) reasoning.effort:
-// high"; GPT-5.3-Codex takes low through xhigh; GPT-5.4 mini and nano
-// take none through xhigh. Pro and Codex are Responses-only, so Chat
-// Completions offers them neither structured output nor a forced tool. Codex's API also lists none among its
-// supported values (2026-11-23), but the page states low through xhigh,
-// and the table declares what the page documents.
-// https://developers.openai.com/api/docs/models/gpt-5-pro
-// https://developers.openai.com/api/docs/models/gpt-5.3-codex
+// The GPT-5 families the GPT-6 tests leave out, at the efforts each page
+// states, none through xhigh, on both generation endpoints:
+// https://developers.openai.com/api/docs/models/gpt-5.2
+// https://developers.openai.com/api/docs/models/gpt-5.4
 // https://developers.openai.com/api/docs/models/gpt-5.4-mini
-// https://developers.openai.com/api/docs/models/gpt-5.4-nano
-func TestResponsesGPT5ProCodexAndSmallModels(t *testing.T) {
-	for _, tc := range []struct {
-		id          string
-		completions bool
-		efforts     []ThinkingLevel
-	}{
-		{"gpt-5-pro", false, []ThinkingLevel{ThinkingHigh}},
-		{"gpt-5-pro-2025-10-06", false, []ThinkingLevel{ThinkingHigh}},
-		{"gpt-5.3-codex", false, []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
-		{"gpt-5.4-mini", true, []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
-		{"gpt-5.4-mini-2026-03-17", true, []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
-		{"gpt-5.4-nano", true, []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
-	} {
-		t.Run(tc.id, func(t *testing.T) {
-			model := Model{ID: tc.id, API: APIOpenAIResponses}
-			if got, want := model.ThinkingLevels(), append([]ThinkingLevel{""}, tc.efforts...); !slices.Equal(got, want) {
-				t.Errorf("levels = %v, want %v", got, want)
+// https://developers.openai.com/api/docs/models/gpt-5.5
+func TestResponsesGPT5Families(t *testing.T) {
+	efforts := []ThinkingLevel{"", ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}
+	for _, id := range []string{"gpt-5.2", "gpt-5.2-2025-12-11", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-mini-2026-03-17", "gpt-5.5"} {
+		t.Run(id, func(t *testing.T) {
+			model := Model{ID: id, API: APIOpenAIResponses}
+			if got := model.ThinkingLevels(); !slices.Equal(got, efforts) {
+				t.Errorf("levels = %v, want %v", got, efforts)
 			}
 			if !model.SupportsStructuredOutput() || !model.SupportsToolChoice() {
 				t.Error("missing documented structured output or tool choice")
 			}
-			completions := Model{ID: tc.id, API: APIOpenAICompletions}
-			if got := completions.SupportsStructuredOutput(); got != tc.completions {
-				t.Errorf("completions structured output = %v, want %v", got, tc.completions)
+			completions := Model{ID: id, API: APIOpenAICompletions}
+			if !completions.SupportsStructuredOutput() || !completions.SupportsToolChoice() {
+				t.Error("missing structured output or tool choice on Chat Completions")
 			}
-			if got := completions.SupportsToolChoice(); got != tc.completions {
-				t.Errorf("completions tool choice = %v, want %v", got, tc.completions)
-			}
-			if _, err := convertToOpenAIRequest(completions, Request{}, StreamOptions{}); (err == nil) != tc.completions {
-				t.Errorf("completions request error = %v, want one only off Chat Completions", err)
+			if _, err := convertToOpenAIRequest(completions, Request{}, StreamOptions{}); err != nil {
+				t.Errorf("completions request refused: %v", err)
 			}
 		})
 	}
@@ -315,7 +303,7 @@ func TestChatCompletionsToolsOnGPT6(t *testing.T) {
 	tools := Request{Tools: []Tool{{Name: "lookup", Parameters: struct{}{}}}}
 	for id, toolsOK := range map[string]bool{
 		"gpt-6-astra": false, "gpt-6.1-sol": false, "gpt-6.2-astra": false, "gpt-6.2-sol": false, "gpt-6.2-sol-2026-11-17": false,
-		"gpt-6-sol": true, "gpt-6-luna": true, "gpt-6.1-terra": true, "gpt-4.1": true, "some-compatible-model": true,
+		"gpt-6-sol": true, "gpt-6-luna": true, "gpt-6.1-terra": true, "some-compatible-model": true,
 	} {
 		model := Model{ID: id, API: APIOpenAICompletions}
 		if got := model.SupportsToolChoice(); got != toolsOK {

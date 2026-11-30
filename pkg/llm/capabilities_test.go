@@ -46,11 +46,4 @@ func TestDeclaredModels(t *testing.T) {
 	if got := DeclaredModels("made-up"); len(got) != 0 {
 		t.Errorf("unknown API declares %v", got)
 	}
-	// The Responses-only families are no Chat Completions model.
-	completions := DeclaredModels(APIOpenAICompletions)
-	for _, id := range []string{"gpt-5-pro", "gpt-5.3-codex"} {
-		if slices.Contains(completions, id) || !slices.Contains(DeclaredModels(APIOpenAIResponses), id) {
-			t.Errorf("%s: want Responses only", id)
-		}
-	}
 }

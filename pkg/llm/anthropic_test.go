@@ -450,7 +450,7 @@ func TestConvertToAnthropicRequest_AdaptiveThinkingModels(t *testing.T) {
 	})
 
 	t.Run("older models keep enabled thinking with budget", func(t *testing.T) {
-		for _, id := range []string{"claude-haiku-4-5", "claude-opus-4-5", "claude"} {
+		for _, id := range []string{"claude-haiku-4-5", "claude"} {
 			anthropicReq := mustAnthropicRequest(t, Model{ID: id, MaxTokens: 64000}, req, StreamOptions{ThinkingLevel: ThinkingMedium})
 
 			if anthropicReq.Thinking == nil || anthropicReq.Thinking.Type != "enabled" {

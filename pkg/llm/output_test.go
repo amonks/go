@@ -265,9 +265,6 @@ func TestStructuredOutputKnownFamilies(t *testing.T) {
 		api       API
 		supported bool
 	}{
-		{"gpt-4o-2024-05-13", APIOpenAIResponses, false},
-		{"gpt-4o-2024-08-06", APIOpenAIResponses, true},
-		{"gpt-4o-mini-2024-07-18", APIOpenAIResponses, true},
 		{"o1-preview", APIOpenAIResponses, false},
 		// Shut down on 2026-10-23, snapshots included.
 		{"o1", APIOpenAIResponses, false},
@@ -275,13 +272,35 @@ func TestStructuredOutputKnownFamilies(t *testing.T) {
 		{"o3-mini", APIOpenAIResponses, false},
 		{"o4-mini-2025-04-16", APIOpenAIResponses, false},
 		{"gpt-4.1-nano", APIOpenAICompletions, false},
-		{"gpt-5.3-codex", APIOpenAIResponses, true},
-		{"gpt-5.3-codex", APIOpenAICompletions, false},
+		// Scheduled to shut down, so gone once announced, snapshots
+		// included: https://developers.openai.com/api/docs/deprecations
+		{"gpt-5", APIOpenAIResponses, false},
+		{"gpt-5-mini-2025-08-07", APIOpenAICompletions, false},
+		{"gpt-5-nano", APIOpenAIResponses, false},
+		{"gpt-5-pro", APIOpenAIResponses, false},
+		{"o3", APIOpenAIResponses, false},
+		{"gpt-4o", APIOpenAIResponses, false},
+		{"gpt-4o-2024-08-06", APIOpenAIResponses, false},
+		{"gpt-4o-mini-2024-07-18", APIOpenAICompletions, false},
+		{"gpt-4.1", APIOpenAIResponses, false},
+		{"gpt-4.1-mini", APIOpenAICompletions, false},
+		{"gpt-5.1", APIOpenAIResponses, false},
+		{"gpt-5.3-codex", APIOpenAIResponses, false},
+		{"gpt-5.4-nano-2026-03-17", APIOpenAIResponses, false},
+		{"gpt-5.4-mini", APIOpenAIResponses, true},
 		{"gpt-5.4-pro", APIOpenAIResponses, false},
-		// Retired on 2026-11-30, the undated alias with its snapshot:
+		// Retired on 2026-11-30, the undated alias with its snapshot, and
+		// Opus 4.5, deprecated with a retirement on 2027-01-22:
 		// https://platform.claude.com/docs/en/about-claude/model-deprecations
 		{"claude-sonnet-4-5", APIAnthropicMessages, false},
 		{"claude-sonnet-4-5-20250929", APIAnthropicMessages, false},
+		{"claude-opus-4-5", APIAnthropicMessages, false},
+		{"claude-opus-4-5-20251101", APIAnthropicMessages, false},
+		{"claude-opus-4-6", APIAnthropicMessages, true},
+		// Shuts down on 2027-05-07, where 3.5 Flash routes on to 3.6
+		// Flash with no shutdown: https://ai.google.dev/gemini-api/docs/deprecations
+		{"gemini-3.1-flash-lite", APIGoogleGenerateContent, false},
+		{"gemini-3.5-flash", APIGoogleGenerateContent, true},
 		// Open only to organizations Anthropic verifies, and to Project
 		// Glasswing: https://platform.claude.com/docs/en/about-claude/models/overview
 		{"claude-mythos-5-2", APIAnthropicMessages, false},

@@ -34,17 +34,16 @@ const gemini4Hop = 65536
 // https://ai.google.dev/gemini-api/docs/generate-content/structured-output
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking
 //
-// Shut-down and withdrawn ids leave the list rather than linger, per
-// https://ai.google.dev/gemini-api/docs/deprecations: 3.1 Flash-Lite
-// Preview shut down on 2026-05-25, and every 2.5 model is closed to
-// keys that never used one — ours answers 404, "no longer available to
-// new users" — while 2.5 Pro and Flash route to Gemini 3 models, which
-// take thinking levels in place of the 2.5 budgets, from 2026-12-01.
-// An id Google routes to a model taking the same parameters (3.5
-// Flash, 3.7 Flash) stays, declared with its route's levels.
+// An id leaves the list once https://ai.google.dev/gemini-api/docs/deprecations
+// dates its shutdown, or Google withdraws it from keys like ours: 3.1
+// Flash-Lite left on 2026-11-30, its shutdown dated 2027-05-07; every 2.5
+// model is closed to keys that never used one — ours answers 404, "no
+// longer available to new users" — and 2.5 Pro and Flash shut down on
+// 2026-12-01. An id Google routes to a model taking the same parameters,
+// its endpoint "not shutting down" (3.5 Flash, 3.7 Flash), stays,
+// declared with its route's levels.
 var googleModels = map[string]googleModel{
 	"gemini-3-flash-preview":             {levels: geminiMinimalToHigh},
-	"gemini-3.1-flash-lite":              {levels: geminiMinimalToHigh},
 	"gemini-3.5-flash":                   {levels: geminiMinimalToHigh},
 	"gemini-3.5-flash-lite":              {levels: geminiMinimalToHigh},
 	"gemini-3.6-flash":                   {levels: geminiMinimalToHigh},

@@ -9,60 +9,39 @@ import (
 var openAISnapshotSuffix = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
 
 // openAIModel is one declared OpenAI family: the reasoning efforts its
-// model page documents, whether that page lists the Responses API alone
-// among the generation endpoints, whether Chat Completions refuses it
-// tools, and, for a family whose first dated snapshots precede native
-// structured output, the earliest snapshot that has it. The facts sit in one declaration, as googleModel's do, so
-// a family can't be declared in one table and missing from another.
+// model page documents and whether Chat Completions refuses it tools.
+// The facts sit in one declaration, as googleModel's do, so a family
+// can't be declared in one table and missing from another.
 type openAIModel struct {
-	efforts       []string
-	responsesOnly bool
+	efforts []string
 	// Every GPT-6 model's Chat Completions endpoint takes function calls
 	// only with reasoning off, and the Completions adapter sends no
 	// reasoning setting, so a GPT-6 model that always reasons takes no
 	// tools there: https://developers.openai.com/api/docs/guides/latest-model#migration-quickstart
 	completionsNoTools bool
-	firstSnapshot      string
 }
 
 var (
-	openAIOff        = []string{"off"} // Non-reasoning models take no reasoning parameter.
-	openAIMinToHigh  = []string{"minimal", "low", "medium", "high"}
-	openAINoneToHigh = []string{"none", "low", "medium", "high"}
-	openAINoneToXH   = []string{"none", "low", "medium", "high", "xhigh"}
-	openAINoneToMax  = []string{"none", "low", "medium", "high", "xhigh", "max"}
-	openAILowToMax   = []string{"low", "medium", "high", "xhigh", "max"}
+	openAINoneToXH  = []string{"none", "low", "medium", "high", "xhigh"}
+	openAINoneToMax = []string{"none", "low", "medium", "high", "xhigh", "max"}
+	openAILowToMax  = []string{"low", "medium", "high", "xhigh", "max"}
 )
 
 // openAIModels records documented request capabilities, not account access.
 // Model retrieval exposes no capability metadata, so unknown names cannot
 // promise any explicit effort setting; the provider may still take its default.
 // Sources: https://developers.openai.com/api/docs/models/{model}
-// A family OpenAI shuts down leaves the table, snapshots and all:
-// gpt-4.1-nano, o1, o3-mini and o4-mini went on 2026-10-23
-// (https://developers.openai.com/api/docs/deprecations); gpt-5,
-// gpt-5-mini, gpt-5-nano, gpt-5-pro and o3 go on 2026-12-11, gpt-4o,
-// gpt-4o-mini, gpt-4.1 and gpt-4.1-mini on 2027-01-14, and gpt-5.1,
-// gpt-5.3-codex and gpt-5.4-nano on 2027-04-01. GPT-5 Pro
-// "defaults to (and only supports) reasoning.effort: high"; GPT-5 Pro and
-// GPT-5.3-Codex are the Responses-only families. The gpt-5.6 alias routes
-// to gpt-5.6-sol and takes its parameters.
+// A family leaves the table, snapshots and all, once OpenAI schedules its
+// shutdown (https://developers.openai.com/api/docs/deprecations, and each
+// entry's shutdown_date in the Models API): GPT-4o, 4o mini, 4.1 and 4.1
+// mini, GPT-5, 5 mini, 5 nano, 5 Pro and 5.1, GPT-5.3-Codex, GPT-5.4 nano
+// and o3 left on 2026-11-30, their shutdowns dated from 2026-12-11 to
+// 2027-04-01. Every family declared takes both generation endpoints. The
+// gpt-5.6 alias routes to gpt-5.6-sol and takes its parameters.
 var openAIModels = map[string]openAIModel{
-	"gpt-4.1":       {efforts: openAIOff},
-	"gpt-4.1-mini":  {efforts: openAIOff},
-	"gpt-4o":        {efforts: openAIOff, firstSnapshot: "2024-08-06"},
-	"gpt-4o-mini":   {efforts: openAIOff, firstSnapshot: "2024-07-18"},
-	"o3":            {efforts: []string{"low", "medium", "high"}},
-	"gpt-5":         {efforts: openAIMinToHigh},
-	"gpt-5-mini":    {efforts: openAIMinToHigh},
-	"gpt-5-nano":    {efforts: openAIMinToHigh},
-	"gpt-5-pro":     {efforts: []string{"high"}, responsesOnly: true},
-	"gpt-5.1":       {efforts: openAINoneToHigh},
 	"gpt-5.2":       {efforts: openAINoneToXH},
-	"gpt-5.3-codex": {efforts: []string{"low", "medium", "high", "xhigh"}, responsesOnly: true},
 	"gpt-5.4":       {efforts: openAINoneToXH},
 	"gpt-5.4-mini":  {efforts: openAINoneToXH},
-	"gpt-5.4-nano":  {efforts: openAINoneToXH},
 	"gpt-5.5":       {efforts: openAINoneToXH},
 	"gpt-5.6":       {efforts: openAINoneToMax},
 	"gpt-5.6-sol":   {efforts: openAINoneToMax},
@@ -78,14 +57,9 @@ var openAIModels = map[string]openAIModel{
 }
 
 // openAIFamily resolves a model id, dated snapshot or not, to its declared
-// family. A snapshot older than its family's first structured-output
-// snapshot is no declared model.
+// family.
 func openAIFamily(id string) (openAIModel, bool) {
-	family := openAISnapshotSuffix.ReplaceAllString(id, "")
-	m, ok := openAIModels[family]
-	if ok && family != id && id[len(family)+1:] < m.firstSnapshot {
-		return openAIModel{}, false
-	}
+	m, ok := openAIModels[openAISnapshotSuffix.ReplaceAllString(id, "")]
 	return m, ok
 }
 
@@ -99,9 +73,6 @@ func responsesReasoningEffort(id string, level ThinkingLevel) (string, error) {
 		return "", nil
 	}
 	supported := responsesEfforts(id)
-	if level == ThinkingOff && slices.Contains(supported, "off") {
-		return "", nil
-	}
 	effort := string(level)
 	if level == ThinkingOff {
 		effort = "none"
@@ -143,12 +114,10 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	}
 }
 
+// Every declared family reasons, and takes sampling settings only with
+// its reasoning set to none.
 func responsesSupportsTemperature(id, effort string) bool {
-	supported := responsesEfforts(id)
-	if slices.Contains(supported, "off") {
-		return true
-	}
-	return effort == "none" && slices.Contains(supported, "none")
+	return effort == "none" && slices.Contains(responsesEfforts(id), "none")
 }
 
 // ThinkingLevels lists the settings the adapter can honor, including the

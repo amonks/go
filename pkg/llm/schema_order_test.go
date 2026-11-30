@@ -117,7 +117,7 @@ func TestSchemasGoOutInDeclarationOrder(t *testing.T) {
 			allRequired: true,
 		},
 		{
-			model:       Model{ID: "gpt-4.1", API: APIOpenAICompletions, Provider: "openai"},
+			model:       Model{ID: "gpt-5.4-mini", API: APIOpenAICompletions, Provider: "openai"},
 			output:      []string{"response_format", "json_schema", "schema"},
 			tool:        []string{"tools", "0", "function", "parameters"},
 			allRequired: true,

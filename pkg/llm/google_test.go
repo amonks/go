@@ -82,7 +82,6 @@ func TestGoogleCapabilities(t *testing.T) {
 		{"gemini-3-flash-preview", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.1-pro-preview", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.1-pro-preview-customtools", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
-		{"gemini-3.1-flash-lite", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.5-flash", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.5-flash-lite", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.6-flash", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
@@ -113,10 +112,11 @@ func TestGoogleCapabilities(t *testing.T) {
 	}
 	// Every 2.5 model is closed to keys that never used it (ours answers
 	// 404, "no longer available to new users"), and 2.5 Pro and Flash
-	// route to Gemini 3 models, which take thinking levels in place of
-	// budgets, from 2026-12-01; 3.1 Flash-Lite Preview shut down on
-	// 2026-05-25. None promises anything any more.
-	for _, id := range []string{"gemini-unknown", "gemini-3.8-flash-image", "gemini-4-argon-next", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview"} {
+	// shut down on 2026-12-01, their requests routed on to Gemini 3
+	// models; 3.1 Flash-Lite Preview shut down on 2026-05-25, and 3.1
+	// Flash-Lite's shutdown is dated 2027-05-07. None promises anything
+	// any more.
+	for _, id := range []string{"gemini-unknown", "gemini-3.8-flash-image", "gemini-4-argon-next", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite"} {
 		m := googleTestModel()
 		m.ID = id
 		if m.SupportsStructuredOutput() || m.SupportsToolChoice() || m.SupportsThinkingLevel(ThinkingLow) {
