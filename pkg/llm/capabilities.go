@@ -40,13 +40,14 @@ var anthropicSnapshotSuffix = regexp.MustCompile(`-\d{8}$`)
 // open only to verified organizations or invited programs stays out.
 // Sources: the providers' structured-output guides linked in specs/pkg-llm.md,
 // and https://platform.claude.com/docs/en/about-claude/model-deprecations:
-// Sonnet 4.5 retires on 2026-11-30. Mythos 5, 5.1 and 5.2 are open only
-// to organizations Anthropic verifies, and Mythos Preview, deprecated on
-// 2026-06-09, only to Project Glasswing; the Fable models share their
-// cards and request shapes.
+// Sonnet 4.5 left on its 2026-11-30 retirement, and Opus 4.5 retires on
+// 2027-01-22. Mythos 5, 5.1 and 5.2 are open only to organizations
+// Anthropic verifies, and Mythos Preview, deprecated on 2026-06-09, only
+// to Project Glasswing; the Fable models share their cards and request
+// shapes.
 var anthropicModels = []string{
 	"claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-opus-5-5",
-	"claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-4-5", "claude-haiku-5-5",
+	"claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5", "claude-haiku-4-5", "claude-haiku-5-5",
 	"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
 }
 

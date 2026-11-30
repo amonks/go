@@ -278,6 +278,10 @@ func TestStructuredOutputKnownFamilies(t *testing.T) {
 		{"gpt-5.3-codex", APIOpenAIResponses, true},
 		{"gpt-5.3-codex", APIOpenAICompletions, false},
 		{"gpt-5.4-pro", APIOpenAIResponses, false},
+		// Retired on 2026-11-30, the undated alias with its snapshot:
+		// https://platform.claude.com/docs/en/about-claude/model-deprecations
+		{"claude-sonnet-4-5", APIAnthropicMessages, false},
+		{"claude-sonnet-4-5-20250929", APIAnthropicMessages, false},
 		// Open only to organizations Anthropic verifies, and to Project
 		// Glasswing: https://platform.claude.com/docs/en/about-claude/models/overview
 		{"claude-mythos-5-2", APIAnthropicMessages, false},

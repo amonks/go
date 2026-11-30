@@ -40,7 +40,10 @@ var (
 // Sources: https://developers.openai.com/api/docs/models/{model}
 // A family OpenAI shuts down leaves the table, snapshots and all:
 // gpt-4.1-nano, o1, o3-mini and o4-mini went on 2026-10-23
-// (https://developers.openai.com/api/docs/deprecations). GPT-5 Pro
+// (https://developers.openai.com/api/docs/deprecations); gpt-5,
+// gpt-5-mini, gpt-5-nano, gpt-5-pro and o3 go on 2026-12-11, gpt-4o,
+// gpt-4o-mini, gpt-4.1 and gpt-4.1-mini on 2027-01-14, and gpt-5.1,
+// gpt-5.3-codex and gpt-5.4-nano on 2027-04-01. GPT-5 Pro
 // "defaults to (and only supports) reasoning.effort: high"; GPT-5 Pro and
 // GPT-5.3-Codex are the Responses-only families. The gpt-5.6 alias routes
 // to gpt-5.6-sol and takes its parameters.
