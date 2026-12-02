@@ -15,8 +15,8 @@ func (m Model) SupportsToolChoice() bool {
 	switch m.API {
 	case APIAnthropicMessages:
 		return !modelRejectsForcedTools(m.ID)
-	case APIOpenAIResponses:
-		return len(responsesEfforts(m.ID)) > 0
+	case APIOpenAIResponses, APIBedrockResponses:
+		return len(responsesEfforts(m)) > 0
 	case APIOpenAICompletions:
 		// Chat Completions serves compatible endpoints whose models this
 		// package doesn't know, but no tools to a GPT-6 model that always
@@ -33,7 +33,8 @@ func (m Model) SupportsToolChoice() bool {
 var anthropicSnapshotSuffix = regexp.MustCompile(`-\d{8}$`)
 
 // anthropicModels are the Anthropic families the package declares,
-// without dated snapshots; openAIModels and googleModels hold the others'.
+// without dated snapshots; openAIModels, bedrockModels and googleModels
+// hold the others'.
 // Each takes native JSON-schema output, which is also what the package
 // declares a model by. A family leaves its table, snapshots and all, once
 // its provider schedules its shutdown or withdraws it from new keys, and
@@ -66,6 +67,8 @@ func DeclaredModels(api API) []string {
 		ids = slices.Clone(anthropicModels)
 	case APIOpenAIResponses, APIOpenAICompletions:
 		ids = slices.Collect(maps.Keys(openAIModels))
+	case APIBedrockResponses:
+		ids = slices.Collect(maps.Keys(bedrockModels))
 	case APIGoogleGenerateContent:
 		ids = slices.Collect(maps.Keys(googleModels))
 	}
@@ -84,6 +87,8 @@ func (m Model) SupportsStructuredOutput() bool {
 	case APIOpenAIResponses, APIOpenAICompletions:
 		_, ok := openAIFamily(m.ID)
 		return ok
+	case APIBedrockResponses:
+		return bedrockModelKnown(m.ID)
 	}
 	return false
 }

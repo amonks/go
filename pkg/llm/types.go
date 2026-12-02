@@ -2,7 +2,7 @@
 //
 // This package implements unified message types, streaming via channels,
 // tool schema generation, and provider implementations for Anthropic, OpenAI,
-// and Google Gemini.
+// Amazon Bedrock, and Google Gemini.
 package llm
 
 import (
@@ -22,6 +22,10 @@ const (
 	APIOpenAICompletions API = "openai-completions"
 	// APIOpenAIResponses is the OpenAI Responses API.
 	APIOpenAIResponses API = "openai-responses"
+	// APIBedrockResponses is Amazon Bedrock's OpenAI-compatible Responses
+	// API on bedrock-runtime: the Responses wire, carrying the models
+	// Bedrock serves, under their own declarations.
+	APIBedrockResponses API = "bedrock-responses"
 	// APIGoogleGenerateContent is the Gemini Developer API.
 	APIGoogleGenerateContent API = "google-generate-content"
 )

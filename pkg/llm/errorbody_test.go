@@ -25,7 +25,7 @@ func TestErrorBodiesAreReadUnderABound(t *testing.T) {
 	defer srv.Close()
 
 	ctx := context.Background()
-	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIGoogleGenerateContent} {
+	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIBedrockResponses, APIGoogleGenerateContent} {
 		t.Run(string(api), func(t *testing.T) {
 			m := Model{ID: "model-x", API: api, Provider: "test", BaseURL: srv.URL, APIKey: "k", MaxTokens: 100}
 			_, err := Stream(ctx, m, Request{}, StreamOptions{})
@@ -63,7 +63,7 @@ func TestErrorBodiesAreReadUnderABound(t *testing.T) {
 // the bubble's clock, no backoff has been waited out.
 func TestStreamWithRetryDoesNotRetryALocalRefusal(t *testing.T) {
 	n := 1024
-	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIGoogleGenerateContent} {
+	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIBedrockResponses, APIGoogleGenerateContent} {
 		t.Run(string(api), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				// Naming a number and asking for the ceiling at once is a

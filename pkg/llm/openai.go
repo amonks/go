@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -560,7 +561,7 @@ func mapOpenAIFinishReason(reason string) StopReason {
 	}
 }
 
-// OpenAI Responses API types
+// Responses API types, OpenAI's and Bedrock's
 
 type responsesAPIRequest struct {
 	Text            any                 `json:"text,omitzero"`
@@ -664,7 +665,9 @@ type responsesUsage struct {
 	InputTokensDetails *responsesInputTokensDetails `json:"input_tokens_details,omitzero"`
 }
 
-// streamOpenAIResponses implements the OpenAI Responses API streaming.
+// streamOpenAIResponses implements Responses API streaming, OpenAI's and
+// Bedrock's alike: Bedrock's is the same wire under /openai on its
+// Region's runtime host, which is the BaseURL a Bedrock model carries.
 func streamOpenAIResponses(ctx context.Context, model Model, req Request, opts StreamOptions) (*StreamHandle, error) {
 	responsesReq, err := convertToResponsesRequest(model, req, opts)
 	if err != nil {
@@ -676,8 +679,19 @@ func streamOpenAIResponses(ctx context.Context, model Model, req Request, opts S
 		return nil, fmt.Errorf("marshal request: %w", err)
 	}
 
+	if model.API == APIBedrockResponses && model.APIKey == "" {
+		// OpenAI's adapter sends an empty key for the provider to refuse;
+		// a Bedrock caller holds a key minter, and one that minted
+		// nothing is refused here rather than as Bedrock's 403.
+		return nil, &retryableError{err: errors.New("llm: a Bedrock model needs a Bedrock API key")}
+	}
 	baseURL := model.BaseURL
 	if baseURL == "" {
+		if model.API == APIBedrockResponses {
+			// Bedrock has no Region-less runtime host, and a key is good
+			// in the Region that minted it alone.
+			return nil, &retryableError{err: errors.New("llm: a Bedrock model needs its Region's BaseURL, https://bedrock-runtime.<region>.amazonaws.com/openai")}
+		}
 		baseURL = "https://api.openai.com"
 	}
 	url := baseURL + "/v1/responses"
@@ -708,7 +722,7 @@ func streamOpenAIResponses(ctx context.Context, model Model, req Request, opts S
 	if resp.StatusCode != http.StatusOK {
 		defer resp.Body.Close()
 		bodyBytes := readErrorBody(resp.Body)
-		err := fmt.Errorf("openai responses API error (status %d): %s", resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD"))
+		err := fmt.Errorf("%s responses API error (status %d): %s", strings.ToLower(responsesVendor(model.API)), resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD"))
 		return nil, &retryableError{
 			err:        err,
 			retryable:  isRetryable(resp.StatusCode),
@@ -739,7 +753,7 @@ func convertToResponsesRequest(model Model, req Request, opts StreamOptions) (re
 	}
 	responsesReq.MaxOutputTokens = limit
 
-	effort, err := responsesReasoningEffort(model.ID, opts.ThinkingLevel)
+	effort, err := responsesReasoningEffort(model, opts.ThinkingLevel)
 	if err != nil {
 		return responsesAPIRequest{}, err
 	}
@@ -747,8 +761,8 @@ func convertToResponsesRequest(model Model, req Request, opts StreamOptions) (re
 		responsesReq.Reasoning = &responsesReasoning{Effort: effort}
 	}
 	if opts.Temperature != nil {
-		if !responsesSupportsTemperature(model.ID, effort) {
-			return responsesAPIRequest{}, fmt.Errorf("OpenAI model %s does not support temperature with reasoning effort %q", model.ID, effort)
+		if !responsesSupportsTemperature(model, effort) {
+			return responsesAPIRequest{}, fmt.Errorf("%s model %s does not support temperature with reasoning effort %q", responsesVendor(model.API), model.ID, effort)
 		}
 		responsesReq.Temperature = opts.Temperature
 	}
@@ -756,6 +770,13 @@ func convertToResponsesRequest(model Model, req Request, opts StreamOptions) (re
 	// Set instructions (system prompt)
 	if systemText := joinSystemBlocks(req.System); systemText != "" {
 		responsesReq.Instructions = systemText
+	}
+
+	// A model that reads text alone refuses the whole request when any
+	// image rides in it, the history's included, so it is refused here,
+	// naming why, rather than sent to fail.
+	if model.ReadsTextAlone() && requestHasImages(req) {
+		return responsesAPIRequest{}, fmt.Errorf("bedrock model %s reads text alone, and the request carries an image", model.ID)
 	}
 
 	// Convert messages to input
@@ -773,8 +794,8 @@ func convertToResponsesRequest(model Model, req Request, opts StreamOptions) (re
 
 	// Force execution of a specific tool when requested.
 	if req.ToolChoice != "" {
-		if len(responsesEfforts(model.ID)) == 0 {
-			return responsesAPIRequest{}, fmt.Errorf("OpenAI model %s has no documented forced-tool capability", model.ID)
+		if len(responsesEfforts(model)) == 0 {
+			return responsesAPIRequest{}, fmt.Errorf("%s model %s has no documented forced-tool capability", responsesVendor(model.API), model.ID)
 		}
 		responsesReq.ToolChoice = map[string]any{"type": "function", "name": req.ToolChoice}
 	}
@@ -887,7 +908,7 @@ func convertMessagesToResponsesInputForModel(model Model, messages []Message) an
 			for _, block := range m.Content {
 				switch b := block.(type) {
 				case TextContent:
-					if b.Message != nil && b.Message.API == APIOpenAIResponses && b.Message.Model == model.ID && b.Message.Provider == model.Provider && b.Message.BaseURL == model.BaseURL {
+					if b.Message != nil && b.Message.API == model.API && b.Message.Model == model.ID && b.Message.Provider == model.Provider && b.Message.BaseURL == model.BaseURL {
 						flushText()
 						item := map[string]any{"role": "assistant", "content": b.Text}
 						if b.Message.Phase != "" {
@@ -906,7 +927,7 @@ func convertMessagesToResponsesInputForModel(model Model, messages []Message) an
 						textParts = append(textParts, b.Thinking)
 					}
 				case OpaqueContent:
-					if b.API == APIOpenAIResponses && b.Model == model.ID && b.Provider == model.Provider && b.BaseURL == model.BaseURL {
+					if b.API == model.API && b.Model == model.ID && b.Provider == model.Provider && b.BaseURL == model.BaseURL {
 						var item responsesItem
 						if json.Unmarshal(b.Data, &item, Passthrough) == nil && item.Type == "reasoning" && item.EncryptedContent != "" {
 							flushText()
@@ -955,6 +976,7 @@ func convertMessagesToResponsesInputForModel(model Model, messages []Message) an
 func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model, events chan<- StreamEvent, done chan<- AssistantMessage, errCh chan<- error) {
 	defer body.Close()
 	defer close(events)
+	vendor := responsesVendor(model.API)
 
 	reader := bufio.NewReader(body)
 
@@ -1014,7 +1036,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 
 		line, err := reader.ReadString('\n')
 		if err == io.EOF && len(line) == 0 {
-			fail(fmt.Errorf("OpenAI Responses stream ended before a terminal event"))
+			fail(fmt.Errorf("%s Responses stream ended before a terminal event", vendor))
 			return
 		}
 		if err != nil && err != io.EOF {
@@ -1040,11 +1062,11 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 
 		var event responsesStreamEvent
 		if err := json.Unmarshal([]byte(data), &event, Passthrough); err != nil {
-			fail(fmt.Errorf("decode OpenAI Responses event: %w", err))
+			fail(fmt.Errorf("decode %s Responses event: %w", vendor, err))
 			return
 		}
 		if event.Type == "" {
-			fail(fmt.Errorf("decode OpenAI Responses event: missing type"))
+			fail(fmt.Errorf("decode %s Responses event: missing type", vendor))
 			return
 		}
 
@@ -1118,7 +1140,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 			}
 			if event.Item != nil && event.Item.Type == "reasoning" {
 				reasoningIndices[event.Item.ID] = len(partial.Content)
-				partial.Content = append(partial.Content, OpaqueContent{Type: "opaque", API: APIOpenAIResponses, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL})
+				partial.Content = append(partial.Content, OpaqueContent{Type: "opaque", API: model.API, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL})
 			}
 			if event.Item != nil && event.Item.Type == "function_call" {
 				contentIdx := len(partial.Content)
@@ -1146,7 +1168,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 					Item jsontext.Value `json:"item"`
 				}
 				json.Unmarshal([]byte(data), &raw, Passthrough)
-				block := OpaqueContent{Type: "opaque", API: APIOpenAIResponses, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: raw.Item}
+				block := OpaqueContent{Type: "opaque", API: model.API, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: raw.Item}
 				if i, ok := reasoningIndices[event.Item.ID]; ok {
 					partial.Content[i] = block
 				} else {
@@ -1177,12 +1199,12 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 			}
 
 		case "error":
-			fail(fmt.Errorf("OpenAI Responses error %s: %s", event.Code, event.Message))
+			fail(fmt.Errorf("%s Responses error %s: %s", vendor, event.Code, event.Message))
 			return
 		case "response.failed", "response.completed", "response.incomplete":
 			response := event.Response
 			if response == nil {
-				fail(fmt.Errorf("OpenAI Responses terminal event %s has no response", event.Type))
+				fail(fmt.Errorf("%s Responses terminal event %s has no response", vendor, event.Type))
 				return
 			}
 			if response.Usage != nil {
@@ -1200,12 +1222,12 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 				if response.Error != nil {
 					detail = response.Error.Code + ": " + response.Error.Message
 				}
-				fail(fmt.Errorf("OpenAI Responses %s", detail))
+				fail(fmt.Errorf("%s Responses %s", vendor, detail))
 				return
 			}
 			if event.Type == "response.incomplete" {
 				if response.Status != "incomplete" {
-					fail(fmt.Errorf("OpenAI Responses inconsistent terminal status %q", response.Status))
+					fail(fmt.Errorf("%s Responses inconsistent terminal status %q", vendor, response.Status))
 					return
 				}
 				reason := "unknown"
@@ -1213,13 +1235,13 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 					reason = response.IncompleteDetails.Reason
 				}
 				if reason != "max_output_tokens" {
-					fail(fmt.Errorf("OpenAI Responses incomplete: %s", reason))
+					fail(fmt.Errorf("%s Responses incomplete: %s", vendor, reason))
 					return
 				}
 				partial.StopReason = StopReasonMaxTokens
 			} else {
 				if response.Status != "completed" {
-					fail(fmt.Errorf("OpenAI Responses inconsistent terminal status %q", response.Status))
+					fail(fmt.Errorf("%s Responses inconsistent terminal status %q", vendor, response.Status))
 					return
 				}
 				partial.StopReason = StopReasonEnd
@@ -1240,7 +1262,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 				for i, item := range response.Output {
 					switch item.Type {
 					case "reasoning":
-						content = append(content, OpaqueContent{Type: "opaque", API: APIOpenAIResponses, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: raw.Response.Output[i]})
+						content = append(content, OpaqueContent{Type: "opaque", API: model.API, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: raw.Response.Output[i]})
 					case "message":
 						for _, p := range item.Content {
 							if p.Type == "refusal" {
@@ -1253,7 +1275,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 						err := json.Unmarshal([]byte(item.Arguments), &args, Passthrough)
 						if err != nil || args == nil {
 							if partial.StopReason != StopReasonMaxTokens {
-								fail(fmt.Errorf("invalid OpenAI function arguments for %s", item.Name))
+								fail(fmt.Errorf("invalid %s function arguments for %s", vendor, item.Name))
 								return
 							}
 							args = nil
@@ -1269,7 +1291,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 			if partial.StopReason != StopReasonMaxTokens {
 				for _, block := range partial.Content {
 					if call, ok := block.(ToolCall); ok && call.Arguments == nil {
-						fail(fmt.Errorf("invalid OpenAI function arguments for %s", call.Name))
+						fail(fmt.Errorf("invalid %s function arguments for %s", vendor, call.Name))
 						return
 					}
 				}
@@ -1292,5 +1314,5 @@ func responsesMessageText(model Model, item responsesItem) TextContent {
 			texts = append(texts, part.Refusal)
 		}
 	}
-	return TextContent{Type: "text", Text: strings.Join(texts, "\n"), Message: &MessageMetadata{API: APIOpenAIResponses, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Phase: item.Phase}}
+	return TextContent{Type: "text", Text: strings.Join(texts, "\n"), Message: &MessageMetadata{API: model.API, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Phase: item.Phase}}
 }

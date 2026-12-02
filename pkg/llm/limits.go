@@ -14,15 +14,16 @@ import (
 // the caller named one, the model's ceiling when it asked for MaxOutput,
 // else the model's ceiling if known and 0 — no cap, the provider's own
 // default — if not. Naming a number and asking for the ceiling at once
-// is a contradiction. OpenAI can choose its own limit when none is published;
-// APIs without that contract still require a known ceiling.
+// is a contradiction. The Responses-style APIs (OpenAI's, and Bedrock's
+// copy of it) choose their own limit when none is published; APIs
+// without that contract still require a known ceiling.
 func (opts StreamOptions) outputLimit(model Model) (int, error) {
 	switch {
 	case opts.MaxTokens != nil && opts.MaxOutput:
 		return 0, errors.New("llm: MaxTokens and MaxOutput are exclusive")
 	case opts.MaxTokens != nil:
 		return *opts.MaxTokens, nil
-	case opts.MaxOutput && model.MaxTokens == 0 && model.API != APIOpenAIResponses && model.API != APIOpenAICompletions:
+	case opts.MaxOutput && model.MaxTokens == 0 && model.API != APIOpenAIResponses && model.API != APIOpenAICompletions && model.API != APIBedrockResponses:
 		return 0, fmt.Errorf("llm: MaxOutput asked of %s, whose output ceiling is unknown", model.ID)
 	default:
 		return model.MaxTokens, nil
@@ -42,6 +43,9 @@ type Limits struct {
 // in their Models APIs; the OpenAI-style APIs publish no
 // per-model output ceiling, and their max_tokens is optional anyway, so
 // for them this reports ErrNoLimits and the request omits the field.
+// Bedrock's control plane publishes no limits either — its model cards
+// alone state them — and its Responses API takes the same optional
+// max_output_tokens, so it reports ErrNoLimits too.
 func ModelLimits(ctx context.Context, model Model) (Limits, error) {
 	if model.API == APIGoogleGenerateContent {
 		return googleModelLimits(ctx, model)

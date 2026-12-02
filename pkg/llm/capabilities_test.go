@@ -18,13 +18,14 @@ func TestSupportsToolChoiceMatchesAnthropicAdapter(t *testing.T) {
 // DeclaredModels is the roster a host walks to check it can serve every
 // model the package declares (llmproxy's prices do), so it must be exactly
 // the families the capability checks accept: each one, and its dated
-// snapshots, takes native structured output, and an OpenAI family on the
+// snapshots, takes native structured output, and a family on either
 // Responses API also declares its efforts.
 func TestDeclaredModels(t *testing.T) {
 	snapshot := map[API]string{
 		APIAnthropicMessages:     "-20260101",
 		APIOpenAIResponses:       "-2026-01-01",
 		APIOpenAICompletions:     "-2026-01-01",
+		APIBedrockResponses:      "",
 		APIGoogleGenerateContent: "",
 	}
 	for api, suffix := range snapshot {
@@ -38,7 +39,7 @@ func TestDeclaredModels(t *testing.T) {
 					t.Errorf("%s: %s is declared but SupportsStructuredOutput refuses it", api, variant)
 				}
 			}
-			if api == APIOpenAIResponses && len(responsesEfforts(id)) == 0 {
+			if (api == APIOpenAIResponses || api == APIBedrockResponses) && len(responsesEfforts(Model{ID: id, API: api})) == 0 {
 				t.Errorf("%s is declared with no efforts", id)
 			}
 		}

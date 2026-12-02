@@ -63,29 +63,44 @@ func openAIFamily(id string) (openAIModel, bool) {
 	return m, ok
 }
 
-func responsesEfforts(id string) []string {
-	m, _ := openAIFamily(id)
-	return m.efforts
+// responsesEfforts are the reasoning efforts a Responses model documents,
+// from the declarations of the API it is called through.
+func responsesEfforts(m Model) []string {
+	if m.API == APIBedrockResponses {
+		return bedrockModels[m.ID].efforts
+	}
+	family, _ := openAIFamily(m.ID)
+	return family.efforts
 }
 
-func responsesReasoningEffort(id string, level ThinkingLevel) (string, error) {
+// responsesVendor names whose Responses API a model is called through,
+// for the errors the shared adapter returns.
+func responsesVendor(api API) string {
+	if api == APIBedrockResponses {
+		return "Bedrock"
+	}
+	return "OpenAI"
+}
+
+func responsesReasoningEffort(m Model, level ThinkingLevel) (string, error) {
 	if level == "" {
 		return "", nil
 	}
-	supported := responsesEfforts(id)
+	supported := responsesEfforts(m)
 	effort := string(level)
 	if level == ThinkingOff {
 		effort = "none"
 	}
 	if !slices.Contains(supported, effort) {
-		return "", fmt.Errorf("OpenAI model %s does not support thinking level %q", id, level)
+		return "", fmt.Errorf("%s model %s does not support thinking level %q", responsesVendor(m.API), m.ID, level)
 	}
 	return effort, nil
 }
 
 // SupportsThinkingLevel reports whether an adapter can honor the requested
 // setting. An empty level always leaves the provider's default in charge.
-// Unknown OpenAI model names cannot promise explicit reasoning settings.
+// Unknown OpenAI and Bedrock model names cannot promise explicit
+// reasoning settings.
 // Manual Anthropic budgets must fit MaxTokens when that ceiling is known.
 func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	if level == "" {
@@ -95,8 +110,8 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	case APIGoogleGenerateContent:
 		_, err := googleThinking(m.ID, level)
 		return err == nil
-	case APIOpenAIResponses:
-		_, err := responsesReasoningEffort(m.ID, level)
+	case APIOpenAIResponses, APIBedrockResponses:
+		_, err := responsesReasoningEffort(m, level)
 		return err == nil
 	case APIAnthropicMessages:
 		switch level {
@@ -115,9 +130,9 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 }
 
 // Every declared family reasons, and takes sampling settings only with
-// its reasoning set to none.
-func responsesSupportsTemperature(id, effort string) bool {
-	return effort == "none" && slices.Contains(responsesEfforts(id), "none")
+// its reasoning set to none — which no declared Bedrock model has.
+func responsesSupportsTemperature(m Model, effort string) bool {
+	return effort == "none" && slices.Contains(responsesEfforts(m), "none")
 }
 
 // ThinkingLevels lists the settings the adapter can honor, including the

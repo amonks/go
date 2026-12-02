@@ -58,7 +58,7 @@ func TestNoRequestFollowsARedirect(t *testing.T) {
 
 	ctx := context.Background()
 	req := Request{Messages: []Message{UserMessage{Content: []ContentBlock{TextContent{Text: "private prompt"}}}}}
-	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIGoogleGenerateContent} {
+	for _, api := range []API{APIAnthropicMessages, APIOpenAICompletions, APIOpenAIResponses, APIBedrockResponses, APIGoogleGenerateContent} {
 		t.Run(string(api), func(t *testing.T) {
 			m := Model{ID: "model-x", API: api, Provider: "test", BaseURL: source.URL, APIKey: "private-key", MaxTokens: 100}
 			if h, err := Stream(ctx, m, req, StreamOptions{}); err == nil {

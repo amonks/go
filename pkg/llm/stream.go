@@ -170,7 +170,7 @@ func Stream(ctx context.Context, model Model, req Request, opts StreamOptions) (
 		handle, err = streamAnthropic(ctx, model, req, opts)
 	case APIOpenAICompletions:
 		handle, err = streamOpenAICompletions(ctx, model, req, opts)
-	case APIOpenAIResponses:
+	case APIOpenAIResponses, APIBedrockResponses:
 		handle, err = streamOpenAIResponses(ctx, model, req, opts)
 	case APIGoogleGenerateContent:
 		handle, err = streamGoogle(ctx, model, req, opts)
