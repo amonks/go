@@ -34,7 +34,7 @@ func PressWithoutScript(sel string) chromedp.Action {
 			if (hit !== el && !el.contains(hit)) return { Problem: sel + ' is covered at (' + x + ', ' + y + ') by ' + (hit ? hit.outerHTML.slice(0, 80) : 'nothing') };
 			return { X: x, Y: y };
 		})(%s)`, jsonValue(sel)), &at); err != nil {
-			return fmt.Errorf("press %s without script: %w", sel, err)
+			return fmt.Errorf("press %s without script: %w", sel, died(ctx, err))
 		}
 		if at.Problem != "" {
 			return fmt.Errorf("press without script: %s", at.Problem)
@@ -45,7 +45,7 @@ func PressWithoutScript(sel string) chromedp.Action {
 				ev = ev.WithButton(input.Left).WithClickCount(1)
 			}
 			if err := ev.Do(ctx); err != nil {
-				return fmt.Errorf("press %s without script: %w", sel, err)
+				return fmt.Errorf("press %s without script: %w", sel, died(ctx, err))
 			}
 		}
 		return nil
@@ -90,7 +90,7 @@ func PollWithoutScript(expr string) chromedp.Action {
 			}
 			select {
 			case <-ctx.Done():
-				return fmt.Errorf("wait without script for %s: %w", expr, ctx.Err())
+				return fmt.Errorf("wait without script for %s: %w", expr, died(ctx, ctx.Err()))
 			case <-tick.C:
 			}
 		}

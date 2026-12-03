@@ -274,7 +274,7 @@ func Step(what string, action chromedp.Action) chromedp.ActionFunc {
 		ctx, cancel := context.WithTimeout(ctx, StepTimeout)
 		defer cancel()
 		if err := action.Do(ctx); err != nil {
-			return fmt.Errorf("%s: %w", what, err)
+			return fmt.Errorf("%s: %w", what, died(ctx, err))
 		}
 		return nil
 	}
@@ -550,6 +550,7 @@ func newBrowser(t *testing.T, cleanup func(func()), opts ...Option) (context.Con
 		cancelBudget()
 		return nil, fmt.Errorf("launching %s: %w", chrome, err)
 	}
+	ctx, stopWatch := watchRenderer(t, ctx, cfg.failed)
 
 	// The guard's stop runs after the browser has shut down, the
 	// cleanups below being LIFO: by then no request is left to answer,
@@ -572,6 +573,8 @@ func newBrowser(t *testing.T, cleanup func(func()), opts ...Option) (context.Con
 		defer cancel()
 		_ = chromedp.Cancel(graceful)
 	})
+	// Before the browser closes, which ends its renderers.
+	cleanup(stopWatch)
 	// Registered last, so it runs first: the page's last refusals are
 	// read while there is still a page to read them from.
 	if guardErr == nil {
@@ -594,7 +597,11 @@ func newBrowser(t *testing.T, cleanup func(func()), opts ...Option) (context.Con
 // allowed.
 func NewTab(t *testing.T, ctx context.Context) context.Context {
 	t.Helper()
-	tab, cancelTab := chromedp.NewContext(ctx)
+	// Opened apart from ctx's own renderer, whose death ends ctx's tab
+	// and not this one.
+	parent, release := apart(ctx)
+	t.Cleanup(release)
+	tab, cancelTab := chromedp.NewContext(parent)
 	t.Cleanup(cancelTab)
 	CaptureConsole(t, tab)
 	if err := chromedp.Run(tab); err != nil {
@@ -609,6 +616,8 @@ func NewTab(t *testing.T, ctx context.Context) context.Context {
 	if parent := guardOf(ctx); parent != nil {
 		failed = parent.failed
 	}
+	tab, stopWatch := watchRenderer(t, tab, failed)
+	t.Cleanup(stopWatch)
 	flush, stop, err := guardTab(t, tab, failed)
 	if err != nil {
 		t.Fatal(err)

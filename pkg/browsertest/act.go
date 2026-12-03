@@ -440,6 +440,9 @@ func (a *act) failed(ctx context.Context, why string) error {
 	if a.spec.Text != nil {
 		name += fmt.Sprintf(" holding %q", *a.spec.Text)
 	}
+	if gone, ok := deathOf(ctx); ok {
+		return fmt.Errorf("%s: %w%s", name, gone, snapshot(ctx))
+	}
 	return fmt.Errorf("%s: %s%s", name, why, snapshot(ctx))
 }
 
@@ -634,7 +637,7 @@ func evaluate(ctx context.Context, expr string, out any) error {
 	if err := chromedp.Evaluate(expr, &raw, func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
 		return p.WithAwaitPromise(true)
 	}).Do(ctx); err != nil {
-		return err
+		return died(ctx, err)
 	}
 	if out == nil {
 		return nil
@@ -649,10 +652,24 @@ func evaluate(ctx context.Context, expr string, out any) error {
 // read on the caller's context, briefly, since a page that cannot answer
 // is itself the finding.
 func snapshot(ctx context.Context) string {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	const gone = "\npage: unread (its renderer died)"
+	if _, ok := deathOf(ctx); ok {
+		return gone
+	}
+	read, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if w := watchOf(ctx); w != nil {
+		defer context.AfterFunc(w, func() {
+			if _, ok := deathOf(ctx); ok {
+				cancel()
+			}
+		})()
+	}
 	var page string
-	if err := chromedp.Evaluate(pageSnapshot, &page).Do(ctx); err != nil {
+	if err := chromedp.Evaluate(pageSnapshot, &page).Do(read); err != nil {
+		if _, ok := deathOf(ctx); ok {
+			return gone
+		}
 		if errors.Is(err, context.DeadlineExceeded) {
 			return "\npage: unread (no answer)"
 		}

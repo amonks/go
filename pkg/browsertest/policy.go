@@ -352,6 +352,9 @@ func guardTab(t *testing.T, ctx context.Context, failed func(error)) (flush, sto
 		// guard queues behind it runs after it has fired, and the
 		// binding's call is on the socket ahead of this answer. A page
 		// gone or wedged has nothing more to say.
+		if _, ok := deathOf(ctx); ok {
+			return
+		}
 		wait, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = chromedp.Run(wait, chromedp.Evaluate(`new Promise(done => setTimeout(done, 0))`, nil,
