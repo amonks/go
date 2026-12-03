@@ -162,7 +162,7 @@ const (
 // work; the request fails here instead of arriving there.
 const loopbackOnly = "MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXCLUDE ::1"
 
-// desktopPointer is the browser's blink-settings: a primary pointer that
+// DesktopPointer is the browser's blink-settings: a primary pointer that
 // is fine and hovers, and nothing coarser available — a desktop with a
 // mouse, whatever the machine has. Chrome otherwise reads hover and
 // pointer from the host's input devices, so a page matched (hover: hover)
@@ -175,8 +175,8 @@ const loopbackOnly = "MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1, EXC
 // chromedp.EmulateViewport call does — brings the host's back until the
 // next navigation. A test asserting a desktop's hover after a resize or a
 // phone navigates after it. The numbers are Blink's: a fine pointer is 4,
-// a hovering one 2.
-const desktopPointer = "primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"
+// a hovering one 2. Exported for cmd/browse, whose desktop is this one.
+const DesktopPointer = "primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4"
 
 // disabledFeatures is chromedp's own list (DefaultExecAllocatorOptions
 // sets the flag, and a later one replaces it rather than adding to it;
@@ -426,30 +426,42 @@ func documentReplaced(err error) bool {
 	return false
 }
 
-// RequireChrome resolves a Chrome/Chromium binary on PATH and returns
-// its real (symlink-resolved) path. Fails the test if none is found —
-// a missing browser is a broken environment, not a reason to quietly
-// skip the coverage.
+// RequireChrome is FindChrome for a test: it fails the test if no
+// browser is found — a missing browser is a broken environment, not a
+// reason to quietly skip the coverage.
+func RequireChrome(t *testing.T) string {
+	t.Helper()
+	path, err := FindChrome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// chromeNames are the names FindChrome looks for on PATH, in order.
+var chromeNames = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
+
+// FindChrome resolves a Chrome/Chromium binary on PATH and returns its
+// real (symlink-resolved) path — the browser the suites launch, and
+// the one cmd/browse drives.
 //
 // Symlink resolution is needed on macOS: invoking the binary inside
 // Google Chrome.app via a symlink (a common dev shape) makes the
 // dynamic loader walk `..` from the symlink's parent and die looking
 // for Frameworks. Resolving the symlink hands Chrome its real path
 // and Just Works. No-op on Linux.
-func RequireChrome(t *testing.T) string {
-	t.Helper()
-	for _, candidate := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+func FindChrome() (string, error) {
+	for _, candidate := range chromeNames {
 		path, err := exec.LookPath(candidate)
 		if err != nil {
 			continue
 		}
 		if resolved, err := filepath.EvalSymlinks(path); err == nil {
-			return resolved
+			return resolved, nil
 		}
-		return path
+		return path, nil
 	}
-	t.Fatal("no Chrome/Chromium binary on PATH; expected one of: google-chrome, google-chrome-stable, chromium, chromium-browser")
-	return ""
+	return "", fmt.Errorf("no Chrome/Chromium binary on PATH; expected one of: %s", strings.Join(chromeNames, ", "))
 }
 
 // warmChromeOnce guards the one pre-read of Chromium's install
@@ -518,7 +530,7 @@ func newBrowser(t *testing.T, cleanup func(func()), opts ...Option) (context.Con
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("host-resolver-rules", loopbackOnly),
-		chromedp.Flag("blink-settings", desktopPointer),
+		chromedp.Flag("blink-settings", DesktopPointer),
 		chromedp.Flag("disable-features", disabledFeatures),
 		chromedp.WSURLReadTimeout(launchTimeout),
 	)

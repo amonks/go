@@ -11,6 +11,7 @@ import (
 
 	"github.com/chromedp/cdproto/dom"
 	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/kb"
@@ -23,6 +24,19 @@ import (
 //
 //go:embed act.js
 var actJS string
+
+// PreloadActs installs the acts' page half on every document the tab
+// loads from now on, before the page's own scripts, as NewBrowser's
+// tabs carry it — for a driver that launches its own browser
+// (cmd/browse). Acts work without it, installing the library at their
+// first evaluation, but the screen that stops input landing elsewhere
+// would then be a listener the page's own came before.
+func PreloadActs() chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		_, err := page.AddScriptToEvaluateOnNewDocument(actJS).Do(ctx)
+		return err
+	})
+}
 
 // The acts below are how a suite touches a page. Each names its target
 // by a CSS selector — the first element in document order it matches —
