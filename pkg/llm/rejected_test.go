@@ -10,14 +10,15 @@ import (
 	"testing"
 )
 
-// Rejected tells a request the provider rejects as sent — invalid, or
-// too large — from failures that pass on their own (rate limits,
-// outages) or are never about the request (credentials, an unknown
-// model).
+// Rejected tells a request the provider rejects as sent — invalid, too
+// large, or failing its validation — from failures that pass on their own
+// (rate limits, outages) or are never about the request (credentials, an
+// unknown model).
 func TestRejected(t *testing.T) {
 	for status, want := range map[int]bool{
 		http.StatusBadRequest:            true,
 		http.StatusRequestEntityTooLarge: true,
+		http.StatusUnprocessableEntity:   true,
 		http.StatusUnauthorized:          false,
 		http.StatusForbidden:             false,
 		http.StatusNotFound:              false,

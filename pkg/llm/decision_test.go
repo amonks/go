@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -116,6 +117,48 @@ func TestDecideRetryAndCancellation(t *testing.T) {
 	cancel()
 	if _, err := DecideWithRetry(ctx, model, decisionFixture(), cfg); err != context.Canceled {
 		t.Fatalf("error=%v", err)
+	}
+}
+
+// TypeSafe refuses a request as sent with 400 (its application's validation)
+// or 422 (the request's own), and a front end refuses an oversized body 413:
+// each is Rejected, and asked once, since the same request is refused the same
+// way again. What passes on its own is retried and is no rejection, nor is a
+// credential or model an operator fixes once for every request. Fake time
+// keeps the retries' backoff from slowing the suite.
+func TestDecisionRejected(t *testing.T) {
+	for status, rejected := range map[int]bool{
+		http.StatusBadRequest:            true,
+		http.StatusRequestEntityTooLarge: true,
+		http.StatusUnprocessableEntity:   true,
+		http.StatusUnauthorized:          false,
+		http.StatusNotFound:              false,
+		http.StatusTooManyRequests:       false,
+		http.StatusInternalServerError:   false,
+		529:                              false,
+	} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				old := Transport
+				defer func() { Transport = old }()
+				calls := 0
+				Transport = decisionTransport(func(r *http.Request) (*http.Response, error) {
+					calls++
+					body := `{"detail":[{"loc":["body","state"],"msg":"String should have at most 100000 characters","type":"string_too_long","input":"secret"}]}`
+					return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+				})
+				_, err := DecideWithRetry(t.Context(), Model{ID: "jev-latest", API: APITypeSafeSystemOne, APIKey: "test"}, decisionFixture(), DefaultRetryConfig())
+				if err == nil {
+					t.Fatal("no error")
+				}
+				if Rejected(err) != rejected {
+					t.Errorf("Rejected = %v, want %v: %v", !rejected, rejected, err)
+				}
+				if rejected && calls != 1 {
+					t.Errorf("a rejected request was sent %d times", calls)
+				}
+			})
+		})
 	}
 }
 

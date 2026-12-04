@@ -42,19 +42,20 @@ func isRetryable(statusCode int) bool {
 }
 
 // Rejected reports whether err is the provider rejecting the request as
-// sent: 400 (invalid — a conversation past the context window, say) or
-// 413 (too large). It will not succeed until the request or the account
-// changes: providers answer some account conditions 400 too (a spend
-// limit, a retention setting), so a caller decides how long to keep
-// trying. Rate limits and outages pass, and 401, 403 and 404 are never
-// about the request itself, so none of those count.
+// sent: 400 (invalid — a conversation past the context window, say), 413
+// (too large), or 422 (well-formed but failing the provider's validation,
+// which is how TypeSafe refuses a decision request). It will not succeed
+// until the request or the account changes: providers answer some account
+// conditions 400 too (a spend limit, a retention setting), so a caller
+// decides how long to keep trying. Rate limits and outages pass, and 401,
+// 403 and 404 are never about the request itself, so none of those count.
 func Rejected(err error) bool {
 	var re *retryableError
 	if !errors.As(err, &re) {
 		return false
 	}
 	switch re.statusCode {
-	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
 		return true
 	default:
 		return false
