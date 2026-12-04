@@ -111,13 +111,7 @@ func loadMigrationFiles(fsys fs.FS, dir string) ([]migrationFile, error) {
 // ReservedPrefix.
 func infrastructureTable(name string) bool {
 	lower := strings.ToLower(name)
-	if strings.HasPrefix(lower, "sqlite_") || strings.HasPrefix(lower, "_litestream_") || strings.HasPrefix(name, ReservedPrefix) {
-		return true
-	}
-	// Transitional: pkg/database's heartbeat was _monks_replication_heartbeat,
-	// which it drops when replication starts. Until that drop is removed, a
-	// database may still hold it when it is migrated.
-	return name == "_monks_replication_heartbeat"
+	return strings.HasPrefix(lower, "sqlite_") || strings.HasPrefix(lower, "_litestream_") || strings.HasPrefix(name, ReservedPrefix)
 }
 
 // initTrackingTable ensures applied_migrations exists. Returns true if this

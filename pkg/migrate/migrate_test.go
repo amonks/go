@@ -208,9 +208,6 @@ func TestInfrastructureTablesDoNotCountAsExisting(t *testing.T) {
 		"CREATE TABLE _litestream_seq (id INTEGER PRIMARY KEY, seq INTEGER);",
 		"CREATE TABLE _litestream_lock (id INTEGER);",
 		"CREATE TABLE _ss_replication_heartbeat (id INTEGER PRIMARY KEY, at TEXT);",
-		// Transitional: the heartbeat's former name, until pkg/database
-		// stops dropping it.
-		"CREATE TABLE _monks_replication_heartbeat (id INTEGER PRIMARY KEY, at TEXT);",
 	} {
 		if _, err := db.Exec(ddl); err != nil {
 			t.Fatal(err)
