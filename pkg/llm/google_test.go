@@ -87,7 +87,6 @@ func TestGoogleCapabilities(t *testing.T) {
 		{"gemini-3.6-flash", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.7-flash", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-3.8-flash", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
-		{"gemini-4-argon", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-4-carbon", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-4-hydrogen", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
 		{"gemini-4-neon", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
@@ -113,10 +112,11 @@ func TestGoogleCapabilities(t *testing.T) {
 	// Every 2.5 model is closed to keys that never used it (ours answers
 	// 404, "no longer available to new users"), and 2.5 Pro and Flash
 	// shut down on 2026-12-01, their requests routed on to Gemini 3
-	// models; 3.1 Flash-Lite Preview shut down on 2026-05-25, and 3.1
-	// Flash-Lite's shutdown is dated 2027-05-07. None promises anything
-	// any more.
-	for _, id := range []string{"gemini-unknown", "gemini-3.8-flash-image", "gemini-4-argon-next", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite"} {
+	// models; 3.1 Flash-Lite Preview shut down on 2026-05-25, 3.1
+	// Flash-Lite's shutdown is dated 2027-05-07, and 4 Argon's
+	// 2026-12-15, its requests routed on to 4 Carbon. None promises
+	// anything any more.
+	for _, id := range []string{"gemini-unknown", "gemini-3.8-flash-image", "gemini-4-argon-next", "gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-4-argon"} {
 		m := googleTestModel()
 		m.ID = id
 		if m.SupportsStructuredOutput() || m.SupportsToolChoice() || m.SupportsThinkingLevel(ThinkingLow) {
@@ -666,15 +666,14 @@ func TestGoogleXHighModelsSendXHigh(t *testing.T) {
 
 // Every Gemini 4 model streams at most 65,536 tokens a hop; a larger cap
 // is long decode, whose continuation protocol the adapter lacks. Each
-// runs at the output limit its Models API metadata reports: Argon's and
-// Carbon's non-streaming hop, and Hydrogen's and Neon's 65,536, which is
-// the streaming hop itself and must pass.
+// runs at the output limit its Models API metadata reports: Carbon's
+// non-streaming hop, and Hydrogen's and Neon's 65,536, which is the
+// streaming hop itself and must pass.
 func TestGoogleGemini4RejectsUnsupportedContinuationBudget(t *testing.T) {
 	for _, tc := range []struct {
 		id       string
 		metadata int
 	}{
-		{"gemini-4-argon", 32768},
 		{"gemini-4-carbon", 32768},
 		{"gemini-4-hydrogen", 65536},
 		{"gemini-4-neon", 65536},

@@ -39,9 +39,10 @@ const gemini4Hop = 65536
 // Flash-Lite left on 2026-11-30, its shutdown dated 2027-05-07; every 2.5
 // model is closed to keys that never used one — ours answers 404, "no
 // longer available to new users" — and 2.5 Pro and Flash shut down on
-// 2026-12-01. An id Google routes to a model taking the same parameters,
-// its endpoint "not shutting down" (3.5 Flash, 3.7 Flash), stays,
-// declared with its route's levels.
+// 2026-12-01. 4 Argon left on 2026-12-07, its shutdown dated 2026-12-15,
+// when its requests route to 4 Carbon. An id Google routes to a model
+// taking the same parameters, its endpoint "not shutting down" (3.5
+// Flash, 3.7 Flash), stays, declared with its route's levels.
 var googleModels = map[string]googleModel{
 	"gemini-3-flash-preview":             {levels: geminiMinimalToHigh},
 	"gemini-3.5-flash":                   {levels: geminiMinimalToHigh},
@@ -52,7 +53,6 @@ var googleModels = map[string]googleModel{
 	"gemini-3.1-pro-preview-customtools": {levels: geminiLowToHigh},
 	"gemini-3.7-flash":                   {levels: geminiLowToHigh},
 	"gemini-3.8-flash":                   {levels: geminiLowToHigh},
-	"gemini-4-argon":                     {levels: geminiLowToHigh, longDecodeHop: gemini4Hop},
 	"gemini-4-carbon":                    {levels: geminiLowToHigh, longDecodeHop: gemini4Hop},
 	// The Geminis that add xhigh:
 	// https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-hydrogen
