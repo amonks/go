@@ -127,8 +127,19 @@ func (o jsonObject) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
+// ErrRefused is a structured answer the model refused to give: its
+// response ended with StopReasonRefusal (Anthropic's refusal, OpenAI's
+// refusal or content filter, Google's safety, recitation and block
+// reasons). A refusal is the model's judgment of what was asked, so the
+// same request meets it again: Rejected reports it as a rejection of the
+// request as sent. Its text is the one an unfinished answer's has always
+// read, so the record of a refusal reads the same before and after it
+// was told apart.
+var ErrRefused = fmt.Errorf("llm: structured output did not complete (stop reason %q)", StopReasonRefusal)
+
 // ValidateOutput rejects incomplete, refused, or schema-invalid answers. Only
 // a completed text answer is output: thinking and replay state are not JSON.
+// A refused answer is ErrRefused.
 func ValidateOutput(msg AssistantMessage, schema *Schema) error {
 	_, err := validatedOutput(msg, schema)
 	return err
@@ -137,6 +148,9 @@ func ValidateOutput(msg AssistantMessage, schema *Schema) error {
 func validatedOutput(msg AssistantMessage, schema *Schema) (any, error) {
 	if _, err := outputSchema(schema, ""); err != nil {
 		return nil, err
+	}
+	if msg.StopReason == StopReasonRefusal {
+		return nil, ErrRefused
 	}
 	if msg.StopReason != StopReasonEnd {
 		return nil, fmt.Errorf("llm: structured output did not complete (stop reason %q)", msg.StopReason)

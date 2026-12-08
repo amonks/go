@@ -1183,8 +1183,9 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 					if event.Item.Arguments != "" {
 						builder.arguments = event.Item.Arguments
 					}
-					// An exhausted output budget may end a call in the middle of
-					// its JSON. Keep it incomplete until the terminal status is known.
+					// An exhausted output budget or the content filter may end a
+					// call in the middle of its JSON. Keep it incomplete until the
+					// terminal status is known.
 					if err := json.Unmarshal([]byte(builder.arguments), &args, Passthrough); err != nil {
 						args = nil
 					}
@@ -1234,11 +1235,19 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 				if response.IncompleteDetails != nil {
 					reason = response.IncompleteDetails.Reason
 				}
-				if reason != "max_output_tokens" {
+				switch reason {
+				case "max_output_tokens":
+					partial.StopReason = StopReasonMaxTokens
+				case "content_filter":
+					// The provider's filter stopped the answer: its judgment
+					// of what was asked, which the same request meets
+					// again, as Chat Completions' content_filter finish
+					// reason is — a refusal, not a failure to answer.
+					partial.StopReason = StopReasonRefusal
+				default:
 					fail(fmt.Errorf("%s Responses incomplete: %s", vendor, reason))
 					return
 				}
-				partial.StopReason = StopReasonMaxTokens
 			} else {
 				if response.Status != "completed" {
 					fail(fmt.Errorf("%s Responses inconsistent terminal status %q", vendor, response.Status))
@@ -1249,6 +1258,11 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 					partial.StopReason = StopReasonToolUse
 				}
 			}
+			// An answer cut short — by the output budget or the content
+			// filter — may end a call in the middle of its JSON. That call
+			// stays unexecutable (no arguments) rather than failing the
+			// answer, as it does in Chat Completions.
+			cutShort := partial.StopReason == StopReasonMaxTokens || partial.StopReason == StopReasonRefusal
 			// The terminal output is authoritative, including reasoning item fields
 			// unavailable in deltas. Keep original JSON for opaque provider items.
 			if response.Output != nil {
@@ -1274,7 +1288,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 						var args map[string]any
 						err := json.Unmarshal([]byte(item.Arguments), &args, Passthrough)
 						if err != nil || args == nil {
-							if partial.StopReason != StopReasonMaxTokens {
+							if !cutShort {
 								fail(fmt.Errorf("invalid %s function arguments for %s", vendor, item.Name))
 								return
 							}
@@ -1288,7 +1302,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 				}
 				partial.Content = content
 			}
-			if partial.StopReason != StopReasonMaxTokens {
+			if !cutShort {
 				for _, block := range partial.Content {
 					if call, ok := block.(ToolCall); ok && call.Arguments == nil {
 						fail(fmt.Errorf("invalid %s function arguments for %s", vendor, call.Name))

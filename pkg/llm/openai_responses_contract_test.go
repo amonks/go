@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"io"
 	"slices"
 	"strings"
@@ -18,7 +19,7 @@ func TestResponsesTerminalContract(t *testing.T) {
 		{"wrong status", `data: {"type":"response.completed","response":{"status":"failed"}}` + "\n", "status"},
 		{"failed", `data: {"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"provider broke"}}}` + "\n", "provider broke"},
 		{"error", `data: {"type":"error","code":"server_error","message":"stream broke"}` + "\n", "stream broke"},
-		{"content filter", `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}` + "\n", "content_filter"},
+		{"unrecognized incomplete", `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"something_new"}}}` + "\n", "something_new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			events := make(chan StreamEvent, 100)
@@ -104,6 +105,51 @@ func TestOpaqueResponsesStateDoesNotReachOtherProviders(t *testing.T) {
 		if strings.Contains(string(b), "secret-ciphertext") {
 			t.Fatalf("%s leaks opaque state", name)
 		}
+	}
+}
+
+// The content filter stopping an answer is the provider's judgment of
+// what was asked: a refusal, delivered as an answer with its usage —
+// which ValidateOutput reports as ErrRefused for a structured call — and
+// never a stream failure. The output budget running out stays
+// truncation. A call the filter cut off mid-JSON stays unexecutable.
+func TestResponsesContentFilterIsARefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, output string
+		want                 StopReason
+	}{
+		{"filtered", "content_filter", `{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"{\"title\":"}]}`, StopReasonRefusal},
+		{"filtered tool call", "content_filter", `{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"query\":"}`, StopReasonRefusal},
+		{"exhausted", "max_output_tokens", `{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"{\"title\":"}]}`, StopReasonMaxTokens},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			events := make(chan StreamEvent, 100)
+			done := make(chan AssistantMessage, 1)
+			errs := make(chan error, 1)
+			stream := `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"` + tc.reason + `"},"output":[` + tc.output + `],"usage":{"input_tokens":3,"output_tokens":7,"total_tokens":10}}}` + "\n"
+			processResponsesStream(context.Background(), io.NopCloser(strings.NewReader(stream)), Model{}, events, done, errs)
+			select {
+			case err := <-errs:
+				t.Fatal(err)
+			default:
+			}
+			var m AssistantMessage
+			select {
+			case m = <-done:
+			default:
+				t.Fatal("missing terminal message")
+			}
+			if m.StopReason != tc.want || m.Usage.Output != 7 {
+				t.Fatalf("message=%+v", m)
+			}
+			if call, ok := m.Content[0].(ToolCall); ok && call.Arguments != nil {
+				t.Fatalf("a cut-off call has arguments: %+v", call)
+			}
+			err := ValidateOutput(m, GenerateSchema(outputFixture{}))
+			if refused := errors.Is(err, ErrRefused); refused != (tc.want == StopReasonRefusal) || err == nil {
+				t.Fatalf("ValidateOutput = %v", err)
+			}
+		})
 	}
 }
 

@@ -43,6 +43,48 @@ func TestRejected(t *testing.T) {
 	}
 }
 
+// A structured answer the model refused is the provider rejecting the
+// request as sent: the refusal is its judgment of what was asked, and the
+// same request meets it again. Every other way an answer fails —
+// truncated, unfinished, malformed, off its schema — is the provider's
+// and may pass on its own, so none of those is a rejection.
+func TestRefusedAnswerIsRejected(t *testing.T) {
+	answer := func(reason StopReason, text string) AssistantMessage {
+		return AssistantMessage{StopReason: reason, Content: []ContentBlock{TextContent{Text: text}}}
+	}
+	schema := GenerateSchema(outputFixture{})
+	refused := answer(StopReasonRefusal, `{"title":"A","kind":"tv","tags":[]}`)
+	err := ValidateOutput(refused, schema)
+	if !errors.Is(err, ErrRefused) || !Rejected(err) || !Rejected(fmt.Errorf("call: %w", err)) {
+		t.Errorf("ValidateOutput of a refusal = %v, want ErrRefused, Rejected", err)
+	}
+	// The text callers and stored events have always read stays.
+	if want := `llm: structured output did not complete (stop reason "refusal")`; err == nil || err.Error() != want {
+		t.Errorf("refusal reads %q, want %q", err, want)
+	}
+	var dst outputFixture
+	if err := DecodeOutput(refused, &dst); !errors.Is(err, ErrRefused) || !Rejected(err) {
+		t.Errorf("DecodeOutput of a refusal = %v, want ErrRefused, Rejected", err)
+	}
+	for name, msg := range map[string]AssistantMessage{
+		"truncated":  answer(StopReasonMaxTokens, `{"title":"A","kind":"tv","tags":[]}`),
+		"unfinished": answer("", `{"title":"A","kind":"tv","tags":[]}`),
+		"tool call":  answer(StopReasonToolUse, `{"title":"A","kind":"tv","tags":[]}`),
+		"malformed":  answer(StopReasonEnd, `{"title":`),
+		"off schema": answer(StopReasonEnd, `{"title":"A","kind":"other","tags":[]}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := ValidateOutput(msg, schema)
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if errors.Is(err, ErrRefused) || Rejected(err) {
+				t.Errorf("%v reads as a rejection", err)
+			}
+		})
+	}
+}
+
 // Google answers a bad API key with 400 INVALID_ARGUMENT, reason
 // API_KEY_INVALID: a credential failure, which every other provider
 // sends as 401 and an operator fixes once, so it is no rejection.

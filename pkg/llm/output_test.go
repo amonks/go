@@ -171,6 +171,7 @@ func TestOutputStreamCompletionStates(t *testing.T) {
 		{"completions filtered", processOpenAIStream, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"content_filter\"}]}\ndata: [DONE]\n", StopReasonRefusal, false},
 		{"completions eof", processOpenAIStream, "data: {\"choices\":[{\"delta\":{\"content\":\"{}\"}}]}\n", "", true},
 		{"responses refusal delta", processResponsesStream, "data: {\"type\":\"response.refusal.delta\",\"item_id\":\"a\",\"delta\":\"No\"}\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n", StopReasonRefusal, false},
+		{"responses filtered", processResponsesStream, "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"}}}\n", StopReasonRefusal, false},
 		{"responses refusal terminal", processResponsesStream, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"No\"}]}]}}\n", StopReasonRefusal, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
