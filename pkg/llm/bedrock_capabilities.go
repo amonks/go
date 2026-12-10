@@ -1,11 +1,12 @@
 package llm
 
 // bedrockModel is one model declared on Bedrock's Responses API: the
-// reasoning efforts its model card documents, and whether it reads
-// images.
+// reasoning efforts its model card documents, whether it reads images,
+// and its context window in tokens.
 type bedrockModel struct {
 	efforts []string
 	images  bool
+	window  int
 }
 
 // bedrockModels are the models the package declares on Bedrock's
@@ -14,13 +15,24 @@ type bedrockModel struct {
 // the Bedrock user guide, for Ergo
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html,
 // whose sample takes reasoning_effort "low | medium | high | xhigh | max
-// ("none" returns 400)" and whose input modality is text alone. The
+// ("none" returns 400)", whose input modality is text alone, and whose
+// context window is 1M tokens (Bedrock's control plane publishes no
+// limits, so the card's prose is the source: ModelLimits). The
 // global profile is declared and the US one (us.amazon.ergo-1.0) is not:
 // the same model at a tenth more, its routing held to US Regions, which
 // nothing here needs. A model leaves the table once Bedrock marks it
 // legacy or dates its end of life (its ListFoundationModels lifecycle).
 var bedrockModels = map[string]bedrockModel{
-	"global.amazon.ergo-1.0": {efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+	"global.amazon.ergo-1.0": {efforts: []string{"low", "medium", "high", "xhigh", "max"}, window: 1_000_000},
+}
+
+// BedrockContextWindow is the context window, in tokens, of a model the
+// package declares on Bedrock, as its model card states it; false for
+// one it doesn't declare. llmproxy's Bedrock pass-through bounds a
+// request's size by it.
+func BedrockContextWindow(id string) (int, bool) {
+	m, ok := bedrockModels[id]
+	return m.window, ok
 }
 
 // bedrockModelKnown reports whether the package declares id on Bedrock.
