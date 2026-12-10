@@ -22,8 +22,14 @@ func New() *Client {
 	return &Client{}
 }
 
-func commandOutput(cmd *exec.Cmd, context string) ([]byte, error) {
-	output, err := cmd.Output()
+func jjCmd(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command("jj", args...)
+	cmd.Dir = dir
+	return cmd
+}
+
+func jjOutput(dir, context string, args ...string) ([]byte, error) {
+	output, err := jjCmd(dir, args...).Output()
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("%s: %w: %s", context, err, exitErr.Stderr)
@@ -33,8 +39,8 @@ func commandOutput(cmd *exec.Cmd, context string) ([]byte, error) {
 	return output, nil
 }
 
-func commandOutputString(cmd *exec.Cmd, context string) (string, error) {
-	output, err := commandOutput(cmd, context)
+func jjOutputString(dir, context string, args ...string) (string, error) {
+	output, err := jjOutput(dir, context, args...)
 	if err != nil {
 		return "", err
 	}
@@ -62,43 +68,58 @@ func commandCombinedOutput(cmd *exec.Cmd, context string) ([]byte, error) {
 	return output, nil
 }
 
+func jjCombinedOutput(dir, context string, args ...string) ([]byte, error) {
+	return commandCombinedOutput(jjCmd(dir, args...), context)
+}
+
 func runCombinedOutput(cmd *exec.Cmd, context string) error {
 	_, err := commandCombinedOutput(cmd, context)
 	return err
 }
 
+func jjRun(dir, context string, args ...string) error {
+	return runCombinedOutput(jjCmd(dir, args...), context)
+}
+
 func logFieldAt(workspacePath, rev, field string) (string, error) {
-	cmd := exec.Command("jj", "log", "-r", rev, "-T", field, "--no-graph")
-	cmd.Dir = workspacePath
-	return commandOutputString(cmd, "jj log")
+	return jjOutputString(workspacePath, "jj log", "log", "-r", rev, "-T", field, "--no-graph")
+}
+
+func logLinesForRevset(workspacePath, revset, template, context string) ([]string, error) {
+	if strings.TrimSpace(revset) == "" {
+		return nil, fmt.Errorf("revset is required")
+	}
+	output, err := jjOutput(workspacePath, context, "log", "--no-graph", "-r", revset, "-T", template)
+	if err != nil {
+		return nil, err
+	}
+	return splitTrimmedLines(output), nil
+}
+
+func describe(workspacePath, message string, args ...string) error {
+	cmd := jjCmd(workspacePath, args...)
+	cmd.Stdin = strings.NewReader(message)
+	return runCombinedOutput(cmd, "jj describe")
 }
 
 // Init initializes a new jj repository at the given path.
 func (c *Client) Init(path string) error {
-	cmd := exec.Command("jj", "git", "init")
-	cmd.Dir = path
-	return runCombinedOutput(cmd, "jj git init")
+	return jjRun(path, "jj git init", "git", "init")
 }
 
 // WorkspaceRoot returns the root directory of the workspace containing the given path.
 func (c *Client) WorkspaceRoot(path string) (string, error) {
-	cmd := exec.Command("jj", "workspace", "root")
-	cmd.Dir = path
-	return commandOutputString(cmd, "jj workspace root")
+	return jjOutputString(path, "jj workspace root", "workspace", "root")
 }
 
 // WorkspaceAdd adds a new workspace to the repository.
 func (c *Client) WorkspaceAdd(repoPath, name, workspacePath string) error {
-	cmd := exec.Command("jj", "workspace", "add", "--name", name, workspacePath)
-	cmd.Dir = repoPath
-	return runCombinedOutput(cmd, "jj workspace add")
+	return jjRun(repoPath, "jj workspace add", "workspace", "add", "--name", name, workspacePath)
 }
 
 // WorkspaceList returns the list of workspace names in the repository.
 func (c *Client) WorkspaceList(repoPath string) ([]string, error) {
-	cmd := exec.Command("jj", "workspace", "list")
-	cmd.Dir = repoPath
-	output, err := commandOutput(cmd, "jj workspace list")
+	output, err := jjOutput(repoPath, "jj workspace list", "workspace", "list")
 	if err != nil {
 		return nil, err
 	}
@@ -115,9 +136,7 @@ func (c *Client) WorkspaceList(repoPath string) ([]string, error) {
 
 // Edit checks out the specified revision in the workspace.
 func (c *Client) Edit(workspacePath, rev string) error {
-	cmd := exec.Command("jj", "edit", rev)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj edit")
+	return jjRun(workspacePath, "jj edit", "edit", rev)
 }
 
 // CurrentChangeID returns the change ID of the current working copy commit.
@@ -153,45 +172,33 @@ func (c *Client) ChangeEmptyAt(workspacePath, rev string) (bool, error) {
 
 // BookmarkList returns all bookmark names in the repository.
 func (c *Client) BookmarkList(workspacePath string) ([]string, error) {
-	cmd := exec.Command("jj", "bookmark", "list", "-T", "name ++ \"\\n\"")
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj bookmark list")
+	output, err := jjOutput(workspacePath, "jj bookmark list", "bookmark", "list", "-T", "name ++ \"\\n\"")
 	if err != nil {
 		return nil, err
 	}
-
-	lines := splitTrimmedLines(output)
-	return lines, nil
+	return splitTrimmedLines(output), nil
 }
 
 // BookmarkCreate creates a bookmark at the specified revision.
 func (c *Client) BookmarkCreate(workspacePath, name, rev string) error {
-	cmd := exec.Command("jj", "bookmark", "create", name, "-r", rev)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj bookmark create")
+	return jjRun(workspacePath, "jj bookmark create", "bookmark", "create", name, "-r", rev)
 }
 
 // BookmarkSet moves (or creates) a bookmark to the specified revision.
 func (c *Client) BookmarkSet(workspacePath, name, rev string) error {
-	cmd := exec.Command("jj", "bookmark", "set", name, "-r", rev, "--allow-backwards")
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj bookmark set")
+	return jjRun(workspacePath, "jj bookmark set", "bookmark", "set", name, "-r", rev, "--allow-backwards")
 }
 
 // Rebase rebases the branch rooted at rev onto dest.
 func (c *Client) Rebase(workspacePath, rev, dest string) error {
-	cmd := exec.Command("jj", "rebase", "-b", rev, "-d", dest)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj rebase")
+	return jjRun(workspacePath, "jj rebase", "rebase", "-b", rev, "-d", dest)
 }
 
 // NewChange creates a new change with the given parent revision.
 // Returns the change ID of the newly created change.
 // Note: This moves the working copy to the new change.
 func (c *Client) NewChange(workspacePath, parentRev string) (string, error) {
-	cmd := exec.Command("jj", "new", parentRev)
-	cmd.Dir = workspacePath
-	if err := runCombinedOutput(cmd, "jj new"); err != nil {
+	if err := jjRun(workspacePath, "jj new", "new", parentRev); err != nil {
 		return "", err
 	}
 
@@ -223,16 +230,7 @@ func (c *Client) ChangeIDAt(workspacePath, rev string) (string, error) {
 
 // ChangeIDsForRevset returns change IDs for the given revset.
 func (c *Client) ChangeIDsForRevset(workspacePath, revset string) ([]string, error) {
-	if strings.TrimSpace(revset) == "" {
-		return nil, fmt.Errorf("revset is required")
-	}
-	cmd := exec.Command("jj", "log", "--no-graph", "-r", revset, "-T", "change_id")
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj log change ids")
-	if err != nil {
-		return nil, err
-	}
-	return splitTrimmedLines(output), nil
+	return logLinesForRevset(workspacePath, revset, "change_id", "jj log change ids")
 }
 
 // CommitIDsForRevset returns commit IDs for the given revset, one per
@@ -240,16 +238,7 @@ func (c *Client) ChangeIDsForRevset(workspacePath, revset string) ([]string, err
 // several commits or none — which is what a divergent change id resolves
 // to, and how a caller finds the other side of a divergence.
 func (c *Client) CommitIDsForRevset(workspacePath, revset string) ([]string, error) {
-	if strings.TrimSpace(revset) == "" {
-		return nil, fmt.Errorf("revset is required")
-	}
-	cmd := exec.Command("jj", "log", "--no-graph", "-r", revset, "-T", `commit_id ++ "\n"`)
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj log commit ids")
-	if err != nil {
-		return nil, err
-	}
-	return splitTrimmedLines(output), nil
+	return logLinesForRevset(workspacePath, revset, `commit_id ++ "\n"`, "jj log commit ids")
 }
 
 // WorkingCopyChangeCommitIDs returns every visible commit sharing the change
@@ -267,19 +256,16 @@ func (c *Client) CommitIDsForRevset(workspacePath, revset string) ([]string, err
 // The query goes through change_id() since a bare divergent id is an error in
 // a revset.
 func (c *Client) WorkingCopyChangeCommitIDs(workspacePath string) ([]string, error) {
-	cmd := exec.Command("jj", "--ignore-working-copy", "log", "-r", "@", "-T", "change_id", "--no-graph")
-	cmd.Dir = workspacePath
-	changeID, err := commandOutputString(cmd, "jj log working-copy change id")
+	changeID, err := jjOutputString(workspacePath, "jj log working-copy change id",
+		"--ignore-working-copy", "log", "-r", "@", "-T", "change_id", "--no-graph")
 	if err != nil {
 		return nil, err
 	}
 	if changeID == "" {
 		return nil, fmt.Errorf("no working-copy change id")
 	}
-	cmd = exec.Command("jj", "--ignore-working-copy", "log", "--no-graph",
-		"-r", "change_id("+changeID+")", "-T", `commit_id ++ "\n"`)
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj log commit ids")
+	output, err := jjOutput(workspacePath, "jj log commit ids",
+		"--ignore-working-copy", "log", "--no-graph", "-r", "change_id("+changeID+")", "-T", `commit_id ++ "\n"`)
 	if err != nil {
 		return nil, err
 	}
@@ -306,17 +292,13 @@ func (c *Client) ResolveCommitID(path, revset string) (string, error) {
 	if strings.TrimSpace(revset) == "" {
 		return "", fmt.Errorf("revset is required")
 	}
-	cmd := exec.Command("jj", "--ignore-working-copy", "log", "--no-graph",
-		"-r", "exactly("+revset+", 1)", "-T", "commit_id")
-	cmd.Dir = path
-	return commandOutputString(cmd, "jj log commit id")
+	return jjOutputString(path, "jj log commit id",
+		"--ignore-working-copy", "log", "--no-graph", "-r", "exactly("+revset+", 1)", "-T", "commit_id")
 }
 
 // DiffStat returns the diff stat between two revisions.
 func (c *Client) DiffStat(workspacePath, from, to string) (string, error) {
-	cmd := exec.Command("jj", "diff", "--from", from, "--to", to, "--stat")
-	cmd.Dir = workspacePath
-	output, err := commandCombinedOutput(cmd, "jj diff --stat")
+	output, err := jjCombinedOutput(workspacePath, "jj diff --stat", "diff", "--from", from, "--to", to, "--stat")
 	if err != nil {
 		return "", err
 	}
@@ -334,25 +316,17 @@ func (c *Client) DescriptionAt(workspacePath, rev string) (string, error) {
 // plans to remove: the alias still works, but it prints a deprecation warning
 // that lands inside the text of every error this call reports.
 func (c *Client) Snapshot(workspacePath string) error {
-	cmd := exec.Command("jj", "util", "snapshot")
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj util snapshot")
+	return jjRun(workspacePath, "jj util snapshot", "util", "snapshot")
 }
 
 // Describe sets the description for the current change.
 func (c *Client) Describe(workspacePath, message string) error {
-	cmd := exec.Command("jj", "describe", "--stdin")
-	cmd.Dir = workspacePath
-	cmd.Stdin = strings.NewReader(message)
-	return runCombinedOutput(cmd, "jj describe")
+	return describe(workspacePath, message, "describe", "--stdin")
 }
 
 // DescribeAt sets the description for the given revision.
 func (c *Client) DescribeAt(workspacePath, rev, message string) error {
-	cmd := exec.Command("jj", "describe", "-r", rev, "--stdin")
-	cmd.Dir = workspacePath
-	cmd.Stdin = strings.NewReader(message)
-	return runCombinedOutput(cmd, "jj describe")
+	return describe(workspacePath, message, "describe", "-r", rev, "--stdin")
 }
 
 // Commit commits the current change and leaves a new empty change.
@@ -385,9 +359,7 @@ func IsStaleWorkingCopy(err error) bool {
 
 // WorkspaceUpdateStale updates a stale working copy.
 func (c *Client) WorkspaceUpdateStale(workspacePath string) error {
-	cmd := exec.Command("jj", "workspace", "update-stale")
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj workspace update-stale")
+	return jjRun(workspacePath, "jj workspace update-stale", "workspace", "update-stale")
 }
 
 // RecoverStaleWorkingCopy updates a stale working copy and gives the work it
@@ -446,17 +418,13 @@ func (c *Client) RecoverStaleWorkingCopy(workspacePath, recoveredDescription str
 
 // WorkspaceForget removes a workspace from the repository without deleting it from disk.
 func (c *Client) WorkspaceForget(repoPath, workspaceName string) error {
-	cmd := exec.Command("jj", "workspace", "forget", workspaceName)
-	cmd.Dir = repoPath
-	return runCombinedOutput(cmd, "jj workspace forget")
+	return jjRun(repoPath, "jj workspace forget", "workspace", "forget", workspaceName)
 }
 
 // FileList returns the tracked files at @ in the given workspace. Paths are
 // relative to the workspace root. Gitignored files are excluded.
 func (c *Client) FileList(workspacePath string) ([]string, error) {
-	cmd := exec.Command("jj", "file", "list")
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj file list")
+	output, err := jjOutput(workspacePath, "jj file list", "file", "list")
 	if err != nil {
 		return nil, err
 	}
@@ -465,9 +433,7 @@ func (c *Client) FileList(workspacePath string) ([]string, error) {
 
 // FileShow returns the contents of a file at the given revision.
 func (c *Client) FileShow(repoPath, rev, path string) ([]byte, error) {
-	cmd := exec.Command("jj", "file", "show", "-r", rev, path)
-	cmd.Dir = repoPath
-	output, err := commandCombinedOutput(cmd, "jj file show")
+	output, err := jjCombinedOutput(repoPath, "jj file show", "file", "show", "-r", rev, path)
 	if err != nil {
 		if isFileNotFoundOutput(output) {
 			return nil, ErrFileNotFound
@@ -487,33 +453,21 @@ func isFileNotFoundOutput(output []byte) bool {
 
 // ConflictedInRange returns change IDs with conflicts in the given revset.
 func (c *Client) ConflictedInRange(workspacePath, revset string) ([]string, error) {
-	if strings.TrimSpace(revset) == "" {
-		return nil, fmt.Errorf("revset is required")
-	}
-	cmd := exec.Command("jj", "log", "--no-graph", "-r", revset, "-T", "if(conflict, change_id)")
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj log conflicts")
-	if err != nil {
-		return nil, err
-	}
-	return splitTrimmedLines(output), nil
+	return logLinesForRevset(workspacePath, revset, "if(conflict, change_id)", "jj log conflicts")
 }
 
 // HasConflicts reports whether the revision has any conflicts.
 func (c *Client) HasConflicts(workspacePath, rev string) (bool, error) {
-	cmd := exec.Command("jj", "log", "--no-graph", "-r", rev, "-T", "conflict")
-	cmd.Dir = workspacePath
-	output, err := commandOutputString(cmd, "jj log conflict")
+	output, err := jjOutputString(workspacePath, "jj log conflict", "log", "--no-graph", "-r", rev, "-T", "conflict")
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(output) == "true", nil
+	return output == "true", nil
 }
 
 // Squash squashes the current change into its parent.
 func (c *Client) Squash(workspacePath string) error {
-	cmd := exec.Command("jj", "squash", "-m", "squash")
-	cmd.Dir = workspacePath
+	cmd := jjCmd(workspacePath, "squash", "-m", "squash")
 	cmd.Env = append(os.Environ(),
 		"JJ_EDITOR=true",
 		"EDITOR=true",
@@ -531,17 +485,13 @@ func (c *Client) SquashInto(workspacePath, from, into string, paths []string) er
 		return fmt.Errorf("jj squash: at least one path is required")
 	}
 	args := append([]string{"squash", "--from", from, "--into", into, "--use-destination-message"}, paths...)
-	cmd := exec.Command("jj", args...)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj squash")
+	return jjRun(workspacePath, "jj squash", args...)
 }
 
 // Abandon abandons all revisions in the given revset. Abandoning an empty
 // revset is a no-op.
 func (c *Client) Abandon(workspacePath, revset string) error {
-	cmd := exec.Command("jj", "abandon", "-r", revset)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj abandon")
+	return jjRun(workspacePath, "jj abandon", "abandon", "-r", revset)
 }
 
 // SeriesLog returns the jj log for the patch series from fork_point(@|main) to @-.
@@ -549,9 +499,7 @@ func (c *Client) Abandon(workspacePath, revset string) error {
 // Returns an empty string if there are no commits in the series (including when
 // jj outputs "No revisions to show").
 func (c *Client) SeriesLog(workspacePath string) (string, error) {
-	cmd := exec.Command("jj", "log", "-r", "fork_point(@|main)..@-", "--no-graph", "--stat")
-	cmd.Dir = workspacePath
-	output, err := commandOutputString(cmd, "jj log series")
+	output, err := jjOutputString(workspacePath, "jj log series", "log", "-r", "fork_point(@|main)..@-", "--no-graph", "--stat")
 	if err != nil {
 		return "", err
 	}

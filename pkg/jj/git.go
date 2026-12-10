@@ -1,16 +1,13 @@
 package jj
 
 import (
-	"os/exec"
 	"regexp"
 	"strings"
 )
 
 // GitRemoteAdd adds a named git remote to the repository.
 func (c *Client) GitRemoteAdd(workspacePath, name, url string) error {
-	cmd := exec.Command("jj", "git", "remote", "add", name, url)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj git remote add")
+	return jjRun(workspacePath, "jj git remote add", "git", "remote", "add", name, url)
 }
 
 // GitClone clones a git repository into dest as a jj repo.
@@ -20,23 +17,18 @@ func (c *Client) GitRemoteAdd(workspacePath, name, url string) error {
 // leave the working copy on root. Callers that need a working checkout
 // should follow with BookmarkTrack and a new change on the bookmark.
 func (c *Client) GitClone(url, dest string) error {
-	cmd := exec.Command("jj", "git", "clone", url, dest)
-	return runCombinedOutput(cmd, "jj git clone")
+	return jjRun("", "jj git clone", "git", "clone", url, dest)
 }
 
 // BookmarkTrack makes the local bookmark track the remote bookmark of
 // the same name, so BookmarkSet + GitPush move the remote bookmark.
 func (c *Client) BookmarkTrack(workspacePath, name, remote string) error {
-	cmd := exec.Command("jj", "bookmark", "track", name, "--remote", remote)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj bookmark track")
+	return jjRun(workspacePath, "jj bookmark track", "bookmark", "track", name, "--remote", remote)
 }
 
 // GitFetch fetches from the default remote.
 func (c *Client) GitFetch(workspacePath string) error {
-	cmd := exec.Command("jj", "git", "fetch")
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj git fetch")
+	return jjRun(workspacePath, "jj git fetch", "git", "fetch")
 }
 
 // GitPush pushes the named bookmark to the remote. It fails if the
@@ -61,9 +53,7 @@ func (c *Client) GitPush(workspacePath, bookmark string) error {
 		return nil
 	}
 	if strings.Contains(err.Error(), "--allow-new") {
-		cmd := exec.Command("jj", "git", "push", "--bookmark", bookmark, "--allow-new")
-		cmd.Dir = workspacePath
-		return runCombinedOutput(cmd, "jj git push")
+		return jjRun(workspacePath, "jj git push", "git", "push", "--bookmark", bookmark, "--allow-new")
 	}
 	if m := nonTrackingPattern(bookmark).FindStringSubmatch(err.Error()); m != nil {
 		// Tracking merges the local and remote positions with no
@@ -86,9 +76,7 @@ func (c *Client) GitPush(workspacePath, bookmark string) error {
 }
 
 func (c *Client) gitPushOnce(workspacePath, bookmark string) error {
-	cmd := exec.Command("jj", "git", "push", "--bookmark", bookmark)
-	cmd.Dir = workspacePath
-	return runCombinedOutput(cmd, "jj git push")
+	return jjRun(workspacePath, "jj git push", "git", "push", "--bookmark", bookmark)
 }
 
 // nonTrackingPattern matches jj's refusal to push an untracked local
@@ -100,9 +88,7 @@ func nonTrackingPattern(bookmark string) *regexp.Regexp {
 // LogTemplate returns the output of jj log over the given revset with
 // the given template, without the graph.
 func (c *Client) LogTemplate(workspacePath, revset, template string) (string, error) {
-	cmd := exec.Command("jj", "log", "--no-graph", "-r", revset, "-T", template)
-	cmd.Dir = workspacePath
-	output, err := commandOutput(cmd, "jj log")
+	output, err := jjOutput(workspacePath, "jj log", "log", "--no-graph", "-r", revset, "-T", template)
 	if err != nil {
 		return "", err
 	}

@@ -24,32 +24,32 @@ func initBareOrigin(t *testing.T) string {
 // initRepoWithOrigin creates a jj repo with the given bare repo as origin.
 func initRepoWithOrigin(t *testing.T, origin string) (string, *jj.Client) {
 	t.Helper()
-	dir := t.TempDir()
-	dir, _ = filepath.EvalSymlinks(dir)
-	client := jj.New()
-	if err := client.Init(dir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	dir, client := initTestRepo(t)
 	if err := client.GitRemoteAdd(dir, "origin", origin); err != nil {
 		t.Fatalf("failed to add remote: %v", err)
 	}
 	return dir, client
 }
 
-func TestGitPushAndFetch(t *testing.T) {
-	origin := initBareOrigin(t)
-
-	// Repo A commits and pushes main.
-	repoA, client := initRepoWithOrigin(t, origin)
-	if err := client.Commit(repoA, "first commit"); err != nil {
+// initOriginWithMain creates a bare origin repo and pushes an initial commit to main.
+func initOriginWithMain(t *testing.T, message string) (origin, repo string, client *jj.Client) {
+	t.Helper()
+	origin = initBareOrigin(t)
+	repo, client = initRepoWithOrigin(t, origin)
+	if err := client.Commit(repo, message); err != nil {
 		t.Fatalf("failed to commit: %v", err)
 	}
-	if err := client.BookmarkCreate(repoA, "main", "@-"); err != nil {
+	if err := client.BookmarkCreate(repo, "main", "@-"); err != nil {
 		t.Fatalf("failed to create bookmark: %v", err)
 	}
-	if err := client.GitPush(repoA, "main"); err != nil {
+	if err := client.GitPush(repo, "main"); err != nil {
 		t.Fatalf("failed to push: %v", err)
 	}
+	return origin, repo, client
+}
+
+func TestGitPushAndFetch(t *testing.T) {
+	origin, _, client := initOriginWithMain(t, "first commit")
 
 	// Repo B fetches and sees main.
 	repoB, _ := initRepoWithOrigin(t, origin)
@@ -66,19 +66,7 @@ func TestGitPushAndFetch(t *testing.T) {
 }
 
 func TestGitPush_RejectsStaleBookmark(t *testing.T) {
-	origin := initBareOrigin(t)
-
-	// Repo A pushes main.
-	repoA, client := initRepoWithOrigin(t, origin)
-	if err := client.Commit(repoA, "base"); err != nil {
-		t.Fatalf("failed to commit: %v", err)
-	}
-	if err := client.BookmarkCreate(repoA, "main", "@-"); err != nil {
-		t.Fatalf("failed to create bookmark: %v", err)
-	}
-	if err := client.GitPush(repoA, "main"); err != nil {
-		t.Fatalf("failed to push: %v", err)
-	}
+	origin, repoA, client := initOriginWithMain(t, "base")
 
 	// Repo B fetches, advances main, and pushes.
 	repoB, _ := initRepoWithOrigin(t, origin)
@@ -118,19 +106,7 @@ func TestGitPush_RejectsStaleBookmark(t *testing.T) {
 }
 
 func TestGitPush_HealsNonTracking(t *testing.T) {
-	origin := initBareOrigin(t)
-
-	// Repo A creates main on the remote.
-	repoA, client := initRepoWithOrigin(t, origin)
-	if err := client.Commit(repoA, "base"); err != nil {
-		t.Fatalf("failed to commit: %v", err)
-	}
-	if err := client.BookmarkCreate(repoA, "main", "@-"); err != nil {
-		t.Fatalf("failed to create bookmark: %v", err)
-	}
-	if err := client.GitPush(repoA, "main"); err != nil {
-		t.Fatalf("failed to push: %v", err)
-	}
+	origin, _, client := initOriginWithMain(t, "base")
 
 	// Repo B fetches but does NOT track main, sets a local main, and
 	// pushes. GitPush must track and retry rather than fail.
@@ -167,18 +143,7 @@ func TestGitPush_HealsNonTracking(t *testing.T) {
 }
 
 func TestGitClone(t *testing.T) {
-	origin := initBareOrigin(t)
-
-	repoA, client := initRepoWithOrigin(t, origin)
-	if err := client.Commit(repoA, "seed"); err != nil {
-		t.Fatalf("failed to commit: %v", err)
-	}
-	if err := client.BookmarkCreate(repoA, "main", "@-"); err != nil {
-		t.Fatalf("failed to create bookmark: %v", err)
-	}
-	if err := client.GitPush(repoA, "main"); err != nil {
-		t.Fatalf("failed to push: %v", err)
-	}
+	origin, _, client := initOriginWithMain(t, "seed")
 
 	dest := filepath.Join(t.TempDir(), "clone")
 	if err := client.GitClone(origin, dest); err != nil {
@@ -194,11 +159,7 @@ func TestGitClone(t *testing.T) {
 }
 
 func TestLogTemplate(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if err := client.Commit(tmpDir, "alpha"); err != nil {
 		t.Fatalf("failed to commit: %v", err)
 	}

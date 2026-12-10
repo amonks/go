@@ -12,18 +12,32 @@ import (
 	"monks.co/pkg/jj"
 )
 
-func TestWorkspaceRoot(t *testing.T) {
-	// Create a temporary jj repo
-	tmpDir := t.TempDir()
+func initTestRepo(t *testing.T) (string, *jj.Client) {
+	t.Helper()
+	dir := t.TempDir()
 	// Resolve symlinks (macOS /var -> /private/var)
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-
+	dir, _ = filepath.EvalSymlinks(dir)
 	client := jj.New()
-
-	// Init a jj repo
-	if err := client.Init(tmpDir); err != nil {
+	if err := client.Init(dir); err != nil {
 		t.Fatalf("failed to init jj repo: %v", err)
 	}
+	return dir, client
+}
+
+func addTestWorkspace(t *testing.T, client *jj.Client, repoPath, name string) string {
+	t.Helper()
+	wsPath := filepath.Join(repoPath, "workspaces", name)
+	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
+		t.Fatalf("failed to create parent dir: %v", err)
+	}
+	if err := client.WorkspaceAdd(repoPath, name, wsPath); err != nil {
+		t.Fatalf("failed to add workspace: %v", err)
+	}
+	return wsPath
+}
+
+func TestWorkspaceRoot(t *testing.T) {
+	tmpDir, client := initTestRepo(t)
 
 	// Test WorkspaceRoot
 	root, err := client.WorkspaceRoot(tmpDir)
@@ -47,22 +61,8 @@ func TestWorkspaceRoot_NotARepo(t *testing.T) {
 }
 
 func TestWorkspaceAdd(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	// Init a jj repo
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
-
-	// Add a workspace - create parent directory first
-	wsPath := filepath.Join(tmpDir, "workspaces", "ws-001")
-	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
-		t.Fatalf("failed to create parent dir: %v", err)
-	}
-	if err := client.WorkspaceAdd(tmpDir, "ws-001", wsPath); err != nil {
-		t.Fatalf("failed to add workspace: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
+	wsPath := addTestWorkspace(t, client, tmpDir, "ws-001")
 
 	// Verify the workspace exists
 	if _, err := os.Stat(wsPath); os.IsNotExist(err) {
@@ -71,13 +71,7 @@ func TestWorkspaceAdd(t *testing.T) {
 }
 
 func TestWorkspaceList(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	// Init a jj repo
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// List workspaces (should have default workspace)
 	workspaces, err := client.WorkspaceList(tmpDir)
@@ -90,13 +84,7 @@ func TestWorkspaceList(t *testing.T) {
 	}
 
 	// Add a workspace and list again
-	wsPath := filepath.Join(tmpDir, "workspaces", "ws-001")
-	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
-		t.Fatalf("failed to create parent dir: %v", err)
-	}
-	if err := client.WorkspaceAdd(tmpDir, "ws-001", wsPath); err != nil {
-		t.Fatalf("failed to add workspace: %v", err)
-	}
+	addTestWorkspace(t, client, tmpDir, "ws-001")
 
 	workspaces, err = client.WorkspaceList(tmpDir)
 	if err != nil {
@@ -109,13 +97,7 @@ func TestWorkspaceList(t *testing.T) {
 }
 
 func TestEdit(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	// Init a jj repo
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Edit to a specific revision (@ should always work)
 	if err := client.Edit(tmpDir, "@"); err != nil {
@@ -124,13 +106,7 @@ func TestEdit(t *testing.T) {
 }
 
 func TestCurrentChangeID(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	// Init a jj repo
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Get current change ID
 	changeID, err := client.CurrentChangeID(tmpDir)
@@ -144,12 +120,7 @@ func TestCurrentChangeID(t *testing.T) {
 }
 
 func TestCurrentCommitID(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	commitID, err := client.CurrentCommitID(tmpDir)
 	if err != nil {
@@ -162,12 +133,7 @@ func TestCurrentCommitID(t *testing.T) {
 }
 
 func TestBookmarkList_Empty(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	bookmarks, err := client.BookmarkList(tmpDir)
 	if err != nil {
@@ -180,12 +146,7 @@ func TestBookmarkList_Empty(t *testing.T) {
 }
 
 func TestBookmarkCreate(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Create a bookmark at the current revision
 	if err := client.BookmarkCreate(tmpDir, "test-bookmark", "@"); err != nil {
@@ -208,12 +169,7 @@ func TestBookmarkCreate(t *testing.T) {
 }
 
 func TestBookmarkCreate_WithSlash(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Create a bookmark with slash (like incr/tasks)
 	if err := client.BookmarkCreate(tmpDir, "incr/tasks", "@"); err != nil {
@@ -232,12 +188,7 @@ func TestBookmarkCreate_WithSlash(t *testing.T) {
 }
 
 func TestBookmarkSet(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	if err := client.BookmarkCreate(tmpDir, "test-bookmark", "@"); err != nil {
 		t.Fatalf("failed to create bookmark: %v", err)
@@ -263,12 +214,7 @@ func TestBookmarkSet(t *testing.T) {
 }
 
 func TestNewChange(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Create a new change at root()
 	changeID, err := client.NewChange(tmpDir, "root()")
@@ -287,12 +233,7 @@ func TestNewChange(t *testing.T) {
 }
 
 func TestSnapshot(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Create a file
 	testFile := filepath.Join(tmpDir, "test.txt")
@@ -307,12 +248,7 @@ func TestSnapshot(t *testing.T) {
 }
 
 func TestRebase(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	if err := client.BookmarkCreate(tmpDir, "main", "@"); err != nil {
 		t.Fatalf("failed to create main bookmark: %v", err)
@@ -355,12 +291,7 @@ func TestRebase(t *testing.T) {
 }
 
 func TestHasConflicts(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	conflicts, err := client.HasConflicts(tmpDir, "@")
 	if err != nil {
@@ -372,12 +303,7 @@ func TestHasConflicts(t *testing.T) {
 }
 
 func TestConflictedInRange(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	conflicts, err := client.ConflictedInRange(tmpDir, "@")
 	if err != nil {
@@ -390,12 +316,7 @@ func TestConflictedInRange(t *testing.T) {
 }
 
 func TestConflictedInRange_EmptyRevset(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	_, err := client.ConflictedInRange(tmpDir, " ")
 	if err == nil {
@@ -404,12 +325,7 @@ func TestConflictedInRange_EmptyRevset(t *testing.T) {
 }
 
 func TestSquash(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	filePath := filepath.Join(tmpDir, "squash.txt")
 	if err := os.WriteFile(filePath, []byte("one"), 0644); err != nil {
@@ -438,12 +354,7 @@ func TestSquash(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Describe the current change
 	if err := client.Describe(tmpDir, "test description"); err != nil {
@@ -460,12 +371,7 @@ func TestDescribe(t *testing.T) {
 }
 
 func TestCommit(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Commit the current change
 	if err := client.Commit(tmpDir, "test commit"); err != nil {
@@ -511,11 +417,7 @@ func TestIsFileNotFoundOutput(t *testing.T) {
 
 	for _, test := range tests {
 		// Test via FileShow which exercises isFileNotFoundOutput
-		tmpDir := t.TempDir()
-		client := jj.New()
-		if err := client.Init(tmpDir); err != nil {
-			t.Fatalf("failed to init jj repo: %v", err)
-		}
+		tmpDir, client := initTestRepo(t)
 		// We can't directly test isFileNotFoundOutput since it's unexported,
 		// but we verify the behavior through FileShow with a missing file
 		_, err := client.FileShow(tmpDir, "@", "nonexistent-file-"+test.name)
@@ -528,12 +430,7 @@ func TestIsFileNotFoundOutput(t *testing.T) {
 }
 
 func TestFileList(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	if err := os.WriteFile(filepath.Join(tmpDir, ".gitignore"), []byte("ignored.txt\nbuild/\n"), 0644); err != nil {
 		t.Fatalf("write gitignore: %v", err)
@@ -573,13 +470,7 @@ func TestFileList(t *testing.T) {
 }
 
 func TestAbandon(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Create a described change with content, then an empty child.
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("hello"), 0644); err != nil {
@@ -607,13 +498,7 @@ func TestAbandon(t *testing.T) {
 }
 
 func TestAbandon_EmptyRevset(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// Abandoning an empty revset is a no-op, not an error.
 	if err := client.Abandon(tmpDir, "none()"); err != nil {
@@ -622,13 +507,7 @@ func TestAbandon_EmptyRevset(t *testing.T) {
 }
 
 func TestChangeEmptyAt(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("hello"), 0644); err != nil {
 		t.Fatalf("write a.txt: %v", err)
 	}
@@ -653,13 +532,7 @@ func TestChangeEmptyAt(t *testing.T) {
 }
 
 func TestDescribeAt(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("hello"), 0644); err != nil {
 		t.Fatalf("write a.txt: %v", err)
 	}
@@ -680,13 +553,7 @@ func TestDescribeAt(t *testing.T) {
 }
 
 func TestSquashInto_MovesPathsForward(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 
 	// c1 touches code.txt and churn.txt; c2 touches only code.txt; @ is
 	// the destination.
@@ -750,26 +617,14 @@ func TestSquashInto_MovesPathsForward(t *testing.T) {
 }
 
 func TestSquashInto_RequiresPaths(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if err := client.SquashInto(tmpDir, "@-", "@", nil); err == nil {
 		t.Error("expected error for empty paths")
 	}
 }
 
 func TestDescribeAt_ClearDescription(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if err := client.DescribeAt(tmpDir, "@", "temporary"); err != nil {
 		t.Fatal(err)
 	}
@@ -858,12 +713,7 @@ func TestWorkingCopyChangeCommitIDs_ReadsAStaleWorkspace(t *testing.T) {
 // non-empty change of its own.
 func divergenceFixture(t *testing.T) (string, string, *jj.Client) {
 	t.Helper()
-	repoPath := t.TempDir()
-	repoPath, _ = filepath.EvalSymlinks(repoPath)
-	client := jj.New()
-	if err := client.Init(repoPath); err != nil {
-		t.Fatalf("init: %v", err)
-	}
+	repoPath, client := initTestRepo(t)
 	if err := os.WriteFile(filepath.Join(repoPath, "f.txt"), []byte("hello\n"), 0644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -914,19 +764,8 @@ func TestIsStaleWorkingCopy(t *testing.T) {
 // RepoDir resolves to the same store from the primary workspace and
 // from a secondary one, which keeps its repo as a pointer file.
 func TestRepoDir_SharedAcrossWorkspaces(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
-	wsPath := filepath.Join(tmpDir, "workspaces", "ws-001")
-	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.WorkspaceAdd(tmpDir, "ws-001", wsPath); err != nil {
-		t.Fatalf("failed to add workspace: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
+	wsPath := addTestWorkspace(t, client, tmpDir, "ws-001")
 
 	want := filepath.Join(tmpDir, ".jj", "repo")
 	primary, err := client.RepoDir(tmpDir)
@@ -1048,12 +887,7 @@ func TestRecoverStaleWorkingCopy_NothingToRecover(t *testing.T) {
 // That is what makes it cheap enough to poll, and safe to run in a
 // checkout someone is editing.
 func TestResolveCommitID_DoesNotSnapshot(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	before, err := client.ResolveCommitID(tmpDir, "@")
 	if err != nil {
 		t.Fatalf("resolve @: %v", err)
@@ -1082,11 +916,7 @@ func TestResolveCommitID_DoesNotSnapshot(t *testing.T) {
 // whatever the template would print for it — concatenated ids, or
 // nothing — since a caller pinning work to the answer needs exactly one.
 func TestResolveCommitID_RequiresExactlyOne(t *testing.T) {
-	tmpDir := t.TempDir()
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
 	if _, err := client.NewChange(tmpDir, "@"); err != nil {
 		t.Fatal(err)
 	}
@@ -1104,19 +934,8 @@ func TestResolveCommitID_RequiresExactlyOne(t *testing.T) {
 // holding them changes with each one — from any of the repo's
 // workspaces, since they share the one op log.
 func TestOpHeadsDir_ChangesWithEveryOperation(t *testing.T) {
-	tmpDir := t.TempDir()
-	tmpDir, _ = filepath.EvalSymlinks(tmpDir)
-	client := jj.New()
-	if err := client.Init(tmpDir); err != nil {
-		t.Fatalf("failed to init jj repo: %v", err)
-	}
-	wsPath := filepath.Join(tmpDir, "workspaces", "ws-001")
-	if err := os.MkdirAll(filepath.Dir(wsPath), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.WorkspaceAdd(tmpDir, "ws-001", wsPath); err != nil {
-		t.Fatalf("failed to add workspace: %v", err)
-	}
+	tmpDir, client := initTestRepo(t)
+	wsPath := addTestWorkspace(t, client, tmpDir, "ws-001")
 
 	heads, err := client.OpHeadsDir(tmpDir)
 	if err != nil {
