@@ -1,9 +1,6 @@
 package datagrid
 
 import (
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -19,28 +16,22 @@ import (
 // and its own summary and pager — one page of a larger set.
 func servedDocument(t *testing.T) string {
 	t.Helper()
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Served datagrid</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</head><body>`)
-	controls := templ.Raw(`<form method="get" id="served-controls"><div class="datagrid-search-wrap"><input class="datagrid-search-input" type="search" name="dg.served.search" value="ada"></div><a class="datagrid-clear-all" href="?">Reset</a></form>`)
-	table := templ.Raw(`<table id="served-table" class="datagrid-table" aria-describedby="served-summary"><thead><tr><th scope="col" aria-sort="ascending"><a class="datagrid-sort" href="?dg.served.sort=name&amp;dg.served.dir=desc">Name<span class="datagrid-sort-icon" aria-hidden="true"></span></a></th></tr></thead><tbody><tr data-dg-row data-dg-row-id="a"><td data-dg-column="name">Ada</td></tr><tr data-dg-row data-dg-row-id="b"><td data-dg-column="name">Adah</td></tr></tbody></table>`)
-	props := ShellProps{
-		ID:           "served",
-		Disabled:     allFeatures,
-		Panel:        PanelTop,
-		InitialRows:  2,
-		ControlPanel: controls,
-		Summary:      templ.Raw(`Showing 26–27 of 27 matching rows · 60 total`),
-		Pagination:   templ.Raw(`<a class="datagrid-page" href="?dg.served.page=1" aria-label="Page 1">1</a><span class="datagrid-page is-current" aria-current="page">2</span><span class="datagrid-page" aria-disabled="true">›</span>`),
-	}
-	if err := Shell(props).Render(templ.WithChildren(fixtureCtx, table), &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	return out.String()
+	return renderFixtureDocument(t, "Served datagrid", "", func(out *strings.Builder) {
+		controls := templ.Raw(`<form method="get" id="served-controls"><div class="datagrid-search-wrap"><input class="datagrid-search-input" type="search" name="dg.served.search" value="ada"></div><a class="datagrid-clear-all" href="?">Reset</a></form>`)
+		table := templ.Raw(`<table id="served-table" class="datagrid-table" aria-describedby="served-summary"><thead><tr><th scope="col" aria-sort="ascending"><a class="datagrid-sort" href="?dg.served.sort=name&amp;dg.served.dir=desc">Name<span class="datagrid-sort-icon" aria-hidden="true"></span></a></th></tr></thead><tbody><tr data-dg-row data-dg-row-id="a"><td data-dg-column="name">Ada</td></tr><tr data-dg-row data-dg-row-id="b"><td data-dg-column="name">Adah</td></tr></tbody></table>`)
+		props := ShellProps{
+			ID:           "served",
+			Disabled:     allFeatures,
+			Panel:        PanelTop,
+			InitialRows:  2,
+			ControlPanel: controls,
+			Summary:      templ.Raw(`Showing 26–27 of 27 matching rows · 60 total`),
+			Pagination:   templ.Raw(`<a class="datagrid-page" href="?dg.served.page=1" aria-label="Page 1">1</a><span class="datagrid-page is-current" aria-current="page">2</span><span class="datagrid-page" aria-disabled="true">›</span>`),
+		}
+		if err := Shell(props).Render(templ.WithChildren(fixtureCtx, table), out); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A server-paged caller's summary, pager, and controls are final as
@@ -48,12 +39,7 @@ func servedDocument(t *testing.T) string {
 // leaves them exactly as they were rather than counting the page's
 // rows as the whole table.
 func TestBrowserServedSummaryAndPagerAreTheCallers(t *testing.T) {
-	html := servedDocument(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, browsertest.Nonced(r, html))
-	}))
-	defer server.Close()
+	server := serveFixtureHTML(t, servedDocument(t))
 
 	type view struct {
 		Ready         bool   `json:"ready"`

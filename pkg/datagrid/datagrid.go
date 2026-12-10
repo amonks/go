@@ -266,14 +266,6 @@ type rowView struct {
 	Cells []CellProps
 }
 
-type tableSettings struct {
-	pageSize    int
-	typeaheadAt int
-	queryPrefix string
-	initial     State
-	codec       QueryCodec
-}
-
 var slugPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*$`)
 var prefixPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]*$`)
 
@@ -316,31 +308,23 @@ func supplemental(ctx context.Context) (templ.Component, error) {
 }
 
 func makeTableView[T any](opts Options[T], rows []T, extra templ.Component) (tableView, error) {
-	settings, err := settingsForOptions(opts)
+	codec, err := codecForOptions(opts)
 	if err != nil {
 		return tableView{}, err
 	}
 
-	searchPlaceholder := opts.SearchPlaceholder
-	if searchPlaceholder == "" {
-		searchPlaceholder = "Search rows…"
-	}
-	emptyText := opts.EmptyText
-	if emptyText == "" {
-		emptyText = "No rows match the current search and filters."
-	}
 	view := tableView{
 		Caption: opts.Caption,
 		Shell: ShellProps{
 			ID:                opts.ID,
 			Label:             opts.Caption,
-			SearchPlaceholder: searchPlaceholder,
-			EmptyText:         emptyText,
-			PageSize:          settings.pageSize,
-			FilterTypeaheadAt: settings.typeaheadAt,
-			InitialState:      settings.initial,
+			SearchPlaceholder: opts.SearchPlaceholder,
+			EmptyText:         opts.EmptyText,
+			PageSize:          opts.PageSize,
+			FilterTypeaheadAt: opts.FilterTypeaheadAt,
+			InitialState:      codec.Defaults,
 			Disabled:          opts.Disabled,
-			QueryPrefix:       settings.queryPrefix,
+			QueryPrefix:       codec.Prefix,
 			ClientHooks:       opts.ClientHooks,
 			Theme:             opts.Theme,
 			Panel:             opts.Panel,
@@ -351,9 +335,6 @@ func makeTableView[T any](opts Options[T], rows []T, extra templ.Component) (tab
 		},
 		Headers: make([]HeaderCellProps, 0, len(opts.Columns)),
 		Rows:    make([]rowView, 0, len(rows)),
-	}
-	if view.Shell.Label == "" {
-		view.Shell.Label = "Data table"
 	}
 	for _, column := range opts.Columns {
 		sortKind := column.SortKind
@@ -373,7 +354,7 @@ func makeTableView[T any](opts Options[T], rows []T, extra templ.Component) (tab
 			Disabled:     column.Disabled | opts.Disabled,
 			Class:        column.HeaderClass,
 			Content:      column.Header,
-			InitialState: settings.initial,
+			InitialState: codec.Defaults,
 		})
 	}
 
@@ -450,26 +431,18 @@ func resolvedColumnAlign(align string, sortKind SortKind) string {
 // matches Table's namespace, initial state, disabled features, and
 // sortable/filterable column schema.
 func QueryCodecForOptions[T any](opts Options[T]) (QueryCodec, error) {
-	settings, err := settingsForOptions(opts)
+	codec, err := codecForOptions(opts)
 	if err != nil {
 		return QueryCodec{}, fmt.Errorf("datagrid: %w", err)
 	}
-	return settings.codec, nil
+	return codec, nil
 }
 
-func settingsForOptions[T any](opts Options[T]) (tableSettings, error) {
+func codecForOptions[T any](opts Options[T]) (QueryCodec, error) {
 	if err := validateOptions(opts); err != nil {
-		return tableSettings{}, err
+		return QueryCodec{}, err
 	}
 
-	pageSize := opts.PageSize
-	if pageSize == 0 {
-		pageSize = 25
-	}
-	typeaheadAt := opts.FilterTypeaheadAt
-	if typeaheadAt == 0 {
-		typeaheadAt = 16
-	}
 	queryPrefix := opts.QueryPrefix
 	if queryPrefix == "" {
 		queryPrefix = "dg." + opts.ID
@@ -493,15 +466,8 @@ func settingsForOptions[T any](opts Options[T]) (tableSettings, error) {
 		FilterableColumns: filterableColumns,
 		Disabled:          opts.Disabled,
 	}
-	initial := codec.Normalize(opts.InitialState)
-	codec.Defaults = initial
-	return tableSettings{
-		pageSize:    pageSize,
-		typeaheadAt: typeaheadAt,
-		queryPrefix: queryPrefix,
-		initial:     initial,
-		codec:       codec,
-	}, nil
+	codec.Defaults = codec.Normalize(opts.InitialState)
+	return codec, nil
 }
 
 func validateOptions[T any](opts Options[T]) error {

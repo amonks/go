@@ -126,6 +126,35 @@ func browserOptions(id string) Options[browserPerson] {
 	}
 }
 
+func renderFixtureDocument(t *testing.T, title, extraHead string, writeBody func(out *strings.Builder)) string {
+	t.Helper()
+	var out strings.Builder
+	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8">`)
+	if title != "" {
+		out.WriteString(`<title>`)
+		out.WriteString(title)
+		out.WriteString(`</title>`)
+	}
+	if err := Head().Render(fixtureCtx, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.WriteString(extraHead)
+	out.WriteString(`</head><body>`)
+	writeBody(&out)
+	out.WriteString(`</body></html>`)
+	return out.String()
+}
+
+func serveFixtureHTML(t *testing.T, html string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, browsertest.Nonced(r, html))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
 func noScriptBrowserDocument(t *testing.T) string {
 	t.Helper()
 	options := Options[string]{
@@ -133,33 +162,22 @@ func noScriptBrowserDocument(t *testing.T) string {
 		Caption: "Empty grid",
 		Columns: []Column[string]{TextColumn("value", "Value", func(value string) string { return value })},
 	}
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>No-script datagrid</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</head><body>`)
-	if err := Table(options, nil).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	options.ID = "populated-grid"
-	options.Caption = "Populated grid"
-	if err := Table(options, []string{"one row"}).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	return out.String()
+	return renderFixtureDocument(t, "No-script datagrid", "", func(out *strings.Builder) {
+		if err := Table(options, nil).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		options.ID = "populated-grid"
+		options.Caption = "Populated grid"
+		if err := Table(options, []string{"one row"}).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func browserDocument(t *testing.T) string {
 	t.Helper()
 	rows := browserRows()
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>datagrid preview</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`<style>
+	const extraHead = `<meta name="viewport" content="width=device-width,initial-scale=1"><style>
 		html { color-scheme: light dark; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background:#f5f7fb; }
 		body { margin:0; padding:32px; color:#162033; }
 		h1 { margin:0 0 8px; font-size:28px; letter-spacing:-.025em; }
@@ -170,52 +188,50 @@ func browserDocument(t *testing.T) string {
 		.preview-extra { width:100%; padding:8px 10px; border:1px dashed currentColor; border-radius:8px; background:transparent; color:inherit; }
 		@media (max-width:900px) { body { padding:16px; } .preview-pair { grid-template-columns:minmax(0,1fr); } }
 		@media (prefers-color-scheme:dark) { html { background:#0b1018; } body { color:#e7edf7; } .preview-lede,.preview-card h2 { color:#98a2b3; } }
-	</style></head><body><h1>Datagrid laboratory</h1><p class="preview-lede">The same component chooses its layout from its own width.</p><div class="preview-pair"><section class="preview-card"><h2>Wide allocation</h2>`)
-	extra := templ.Raw(`<button class="preview-extra" type="button">Export visible rows</button><table id="supplemental-table" hidden><tbody><tr><td>Supplemental content may contain its own table.</td></tr></tbody></table>`)
-	if err := Table(browserOptions("people"), rows).Render(templ.WithChildren(fixtureCtx, extra), &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</section><section class="preview-card"><h2>Constrained allocation</h2>`)
-	compact := browserOptions("compact")
-	compact.PageSize = 10
-	compact.Columns = compact.Columns[:3]
-	if err := Table(compact, rows[:10]).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</section></div><section class="preview-card preview-plain" style="max-width:920px;margin-top:28px"><h2>Enhancements disabled</h2>`)
-	plain := browserOptions("plain")
-	plain.Disabled = allFeatures
-	plain.Columns = plain.Columns[:3]
-	if err := Table(plain, rows[:3]).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</section><section class="preview-card" style="max-width:920px;margin-top:28px"><h2>Default sort</h2>`)
-	ranked := browserOptions("ranked")
-	ranked.Columns = []Column[browserPerson]{ranked.Columns[0], ranked.Columns[4]}
-	ranked.InitialState = State{Sort: "score", Descending: true}
-	rankedRows := slices.Clone(rows[:6])
-	slices.SortStableFunc(rankedRows, func(a, b browserPerson) int { return cmp.Compare(b.Score, a.Score) })
-	if err := Table(ranked, rankedRows).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</section><section class="preview-card" style="max-width:920px;margin-top:28px"><h2>Default filter</h2>`)
-	scoped := browserOptions("scoped")
-	scoped.Columns = scoped.Columns[:2]
-	scoped.InitialState = State{Filters: map[string][]string{"team": {"Research"}}}
-	if err := Table(scoped, rows[:6]).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</section></body></html>`)
-	return out.String()
+	</style>`
+	return renderFixtureDocument(t, "datagrid preview", extraHead, func(out *strings.Builder) {
+		out.WriteString(`<h1>Datagrid laboratory</h1><p class="preview-lede">The same component chooses its layout from its own width.</p><div class="preview-pair"><section class="preview-card"><h2>Wide allocation</h2>`)
+		extra := templ.Raw(`<button class="preview-extra" type="button">Export visible rows</button><table id="supplemental-table" hidden><tbody><tr><td>Supplemental content may contain its own table.</td></tr></tbody></table>`)
+		if err := Table(browserOptions("people"), rows).Render(templ.WithChildren(fixtureCtx, extra), out); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(`</section><section class="preview-card"><h2>Constrained allocation</h2>`)
+		compact := browserOptions("compact")
+		compact.PageSize = 10
+		compact.Columns = compact.Columns[:3]
+		if err := Table(compact, rows[:10]).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(`</section></div><section class="preview-card preview-plain" style="max-width:920px;margin-top:28px"><h2>Enhancements disabled</h2>`)
+		plain := browserOptions("plain")
+		plain.Disabled = allFeatures
+		plain.Columns = plain.Columns[:3]
+		if err := Table(plain, rows[:3]).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(`</section><section class="preview-card" style="max-width:920px;margin-top:28px"><h2>Default sort</h2>`)
+		ranked := browserOptions("ranked")
+		ranked.Columns = []Column[browserPerson]{ranked.Columns[0], ranked.Columns[4]}
+		ranked.InitialState = State{Sort: "score", Descending: true}
+		rankedRows := slices.Clone(rows[:6])
+		slices.SortStableFunc(rankedRows, func(a, b browserPerson) int { return cmp.Compare(b.Score, a.Score) })
+		if err := Table(ranked, rankedRows).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(`</section><section class="preview-card" style="max-width:920px;margin-top:28px"><h2>Default filter</h2>`)
+		scoped := browserOptions("scoped")
+		scoped.Columns = scoped.Columns[:2]
+		scoped.InitialState = State{Filters: map[string][]string{"team": {"Research"}}}
+		if err := Table(scoped, rows[:6]).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(`</section>`)
+	})
 }
 
 func browserServer(t *testing.T) *httptest.Server {
 	t.Helper()
-	html := browserDocument(t)
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(browsertest.Nonced(r, html)))
-	}))
+	return serveFixtureHTML(t, browserDocument(t))
 }
 
 func navigateReady(t *testing.T, ctx context.Context, target string) {
@@ -231,7 +247,6 @@ func navigateReady(t *testing.T, ctx context.Context, target string) {
 
 func TestBrowserAutoThemeInheritsForcedDocumentScheme(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -269,7 +284,6 @@ func TestBrowserAutoThemeInheritsForcedDocumentScheme(t *testing.T) {
 
 func TestBrowserClosedFilterPopoversStayOutOfNarrowLayout(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -306,7 +320,6 @@ func TestBrowserClosedFilterPopoversStayOutOfNarrowLayout(t *testing.T) {
 // supplemental content (people) shows it in the panel.
 func TestBrowserTopBarPanelSitsEvenlyAroundItsControls(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -349,7 +362,6 @@ func TestBrowserTopBarPanelSitsEvenlyAroundItsControls(t *testing.T) {
 // that is the page around the grid, the table, or another grid.
 func TestBrowserOpenFacetDismissal(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -456,7 +468,6 @@ func TestBrowserOpenFacetDismissal(t *testing.T) {
 // ends against the chevron whatever its length.
 func TestBrowserFacetSelectionsShareOneColumn(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -532,25 +543,15 @@ func TestBrowserFacetSelectionsShareOneColumn(t *testing.T) {
 // its filter panel over the first grid's open dropdown.
 func TestBrowserOpenFilterDropdownPaintsOverFollowingGrid(t *testing.T) {
 	rows := browserRows()
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>stacked grids</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`<style>body { margin:0; padding:24px; max-width:920px; }</style></head><body>`)
-	if err := Table(browserOptions("upper"), rows).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	if err := Table(browserOptions("lower"), rows).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	html := out.String()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(browsertest.Nonced(r, html)))
-	}))
-	defer server.Close()
+	html := renderFixtureDocument(t, "stacked grids", `<meta name="viewport" content="width=device-width,initial-scale=1"><style>body { margin:0; padding:24px; max-width:920px; }</style>`, func(out *strings.Builder) {
+		if err := Table(browserOptions("upper"), rows).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := Table(browserOptions("lower"), rows).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+	})
+	server := serveFixtureHTML(t, html)
 
 	ctx := browsertest.NewBrowser(t)
 	if err := chromedp.Run(ctx,
@@ -600,7 +601,6 @@ func TestBrowserOpenFilterDropdownPaintsOverFollowingGrid(t *testing.T) {
 
 func TestBrowserInteractionsPreserveRowsURLAndGridIsolation(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/?keep=yes&dg.compact.search=hopper")
 
@@ -803,7 +803,6 @@ func TestBrowserInteractionsPreserveRowsURLAndGridIsolation(t *testing.T) {
 
 func TestBrowserTableUsesCompactMonospacedBackgroundlessStyling(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL)
 
@@ -893,11 +892,7 @@ func TestBrowserTableUsesCompactMonospacedBackgroundlessStyling(t *testing.T) {
 }
 
 func TestBrowserCallerOwnedBodyRowHeaderCannotInventColumn(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, browsertest.Nonced(r, callerOwnedBodyRowHeaderDocument(t)))
-	}))
-	defer server.Close()
+	server := serveFixtureHTML(t, callerOwnedBodyRowHeaderDocument(t))
 	ctx := browsertest.NewBrowser(t)
 
 	var got struct {
@@ -977,31 +972,20 @@ func callerOwnedBodyRowHeaderDocument(t *testing.T) string {
 		`</tbody>
 	</table>`)
 
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html><head><meta charset="utf-8">`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</head><body>`)
-	ctx := templ.WithChildren(fixtureCtx, table)
-	if err := Shell(ShellProps{
-		ID:          "caller-owned-row-header",
-		Label:       "Caller-owned row headers",
-		InitialRows: 6,
-	}).Render(ctx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	return out.String()
+	return renderFixtureDocument(t, "", "", func(out *strings.Builder) {
+		ctx := templ.WithChildren(fixtureCtx, table)
+		if err := Shell(ShellProps{
+			ID:          "caller-owned-row-header",
+			Label:       "Caller-owned row headers",
+			InitialRows: 6,
+		}).Render(ctx, out); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestBrowserNoScriptEmptyStateMatchesInitialRows(t *testing.T) {
-	html := noScriptBrowserDocument(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = io.WriteString(w, browsertest.Nonced(r, html))
-	}))
-	defer server.Close()
+	server := serveFixtureHTML(t, noScriptBrowserDocument(t))
 	ctx := browsertest.NewBrowser(t)
 
 	var got struct {
@@ -1047,7 +1031,6 @@ func TestBrowserNoScriptEmptyStateMatchesInitialRows(t *testing.T) {
 
 func TestBrowserGeneratedControlsHooksAndPopstate(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/?keep=yes")
 
@@ -1223,7 +1206,6 @@ func TestBrowserGeneratedControlsHooksAndPopstate(t *testing.T) {
 
 func TestBrowserRefreshPreservesGeneratedFilterInteraction(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -1276,7 +1258,6 @@ func TestBrowserRefreshPreservesGeneratedFilterInteraction(t *testing.T) {
 // grid: a refresh that comes first hydrates from the URL itself.
 func TestBrowserRefreshBeforeHydrationKeepsURLState(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/?keep=yes&dg.people.search=ada")
 	var got struct {
@@ -1345,33 +1326,23 @@ func TestBrowserUselessFacetsAreSuppressed(t *testing.T) {
 			RowID: func(row item) string { return row.ID },
 		}
 	}
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>facet worthiness</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</head><body>`)
-	if err := Table(options("tiny"), rows(5)).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	if err := Table(options("roomy"), rows(8)).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	if err := Table(options("tinyq"), rows(5)).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	bare := options("bare")
-	bare.Columns = bare.Columns[:2]
-	if err := Table(bare, rows(5)).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	html := out.String()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(browsertest.Nonced(r, html)))
-	}))
-	defer server.Close()
+	html := renderFixtureDocument(t, "facet worthiness", "", func(out *strings.Builder) {
+		if err := Table(options("tiny"), rows(5)).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := Table(options("roomy"), rows(8)).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		if err := Table(options("tinyq"), rows(5)).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+		bare := options("bare")
+		bare.Columns = bare.Columns[:2]
+		if err := Table(bare, rows(5)).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+	})
+	server := serveFixtureHTML(t, html)
 
 	ctx := browsertest.NewBrowser(t)
 	if err := chromedp.Run(ctx,
@@ -1469,7 +1440,6 @@ func historyURL(t *testing.T, ctx context.Context) string {
 
 func TestBrowserHandwrittenMetadataDefaultsAndNoHookHotPath(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 
@@ -1629,7 +1599,6 @@ func TestBrowserHandwrittenMetadataDefaultsAndNoHookHotPath(t *testing.T) {
 
 func TestBrowserPipelineMatchesReferenceProperties(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL+"/")
 	rows := browserRows()
@@ -1788,7 +1757,6 @@ func TestPreviewServe(t *testing.T) {
 // Reset returns the whole grid to its initial state.
 func TestBrowserDefaultSortCycleRestoresInitialState(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL)
 
@@ -1879,7 +1847,6 @@ func TestBrowserDefaultSortCycleRestoresInitialState(t *testing.T) {
 // which would reveal rows the bare page never shows.
 func TestBrowserDefaultFilterIsTheResetBaseline(t *testing.T) {
 	server := browserServer(t)
-	defer server.Close()
 	ctx := browsertest.NewBrowser(t)
 	navigateReady(t, ctx, server.URL)
 
@@ -1983,12 +1950,7 @@ func TestBrowserHostChromeCascade(t *testing.T) {
 		RowID:   func(e entry) string { return e.Name },
 	}
 
-	var out strings.Builder
-	out.WriteString(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>cascade</title>`)
-	if err := Head().Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`<style>
+	const hostStyle = `<style>
 		/* 20px root: where opsui's absolute 12px .small and the grid's
 		   0.75rem stop coinciding, so a leak renders at a wrong size
 		   instead of hiding behind the 16px default's arithmetic. */
@@ -2005,17 +1967,13 @@ func TestBrowserHostChromeCascade(t *testing.T) {
 		.delta-good { color:rgb(20,160,60); }
 		.chip { font-size:11px; }
 		.label { font-weight:500; }
-	</style></head><body>`)
-	if err := Table(options, []entry{{Name: "one", Path: "/ws/one"}}).Render(fixtureCtx, &out); err != nil {
-		t.Fatal(err)
-	}
-	out.WriteString(`</body></html>`)
-	html := out.String()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(browsertest.Nonced(r, html)))
-	}))
-	defer server.Close()
+	</style>`
+	html := renderFixtureDocument(t, "cascade", hostStyle, func(out *strings.Builder) {
+		if err := Table(options, []entry{{Name: "one", Path: "/ws/one"}}).Render(fixtureCtx, out); err != nil {
+			t.Fatal(err)
+		}
+	})
+	server := serveFixtureHTML(t, html)
 
 	ctx := browsertest.NewBrowser(t)
 	if err := chromedp.Run(ctx,
