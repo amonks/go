@@ -257,13 +257,7 @@ func TestFormatNormalizesLineBreaks(t *testing.T) {
 }
 
 func TestFormatUsesViewportWidth(t *testing.T) {
-	originalWidth := viewportWidth
-	viewportWidth = func() int {
-		return 10
-	}
-	t.Cleanup(func() {
-		viewportWidth = originalWidth
-	})
+	t.Cleanup(OverrideViewportWidth(func() int { return 10 }))
 
 	headers := []string{"COL1", "COL2"}
 	rows := [][]string{{"A", "B"}}
@@ -279,13 +273,7 @@ func TestFormatUsesViewportWidth(t *testing.T) {
 }
 
 func TestFormatDoesNotWrapRows(t *testing.T) {
-	originalWidth := viewportWidth
-	viewportWidth = func() int {
-		return 10
-	}
-	t.Cleanup(func() {
-		viewportWidth = originalWidth
-	})
+	t.Cleanup(OverrideViewportWidth(func() int { return 10 }))
 
 	headers := []string{"COL"}
 	rows := [][]string{{"ABCDEFGHIJK"}}
@@ -300,89 +288,71 @@ func TestFormatDoesNotWrapRows(t *testing.T) {
 	}
 }
 
-func TestDetectViewportWidthUsesStdout(t *testing.T) {
-	originalIsTerminal := isTerminal
-	originalGetSize := getSize
-	t.Cleanup(func() {
-		isTerminal = originalIsTerminal
-		getSize = originalGetSize
-	})
-
+func TestDetectViewportWidth(t *testing.T) {
 	stdoutFD := int(os.Stdout.Fd())
 	stderrFD := int(os.Stderr.Fd())
-	stdoutChecked := false
-	stderrChecked := false
 
-	isTerminal = func(fd int) bool {
-		switch fd {
-		case stdoutFD:
-			stdoutChecked = true
-			return true
-		case stderrFD:
-			stderrChecked = true
-			return true
-		default:
-			return false
-		}
-	}
+	for _, tc := range []struct {
+		name              string
+		stdoutIsTerminal  bool
+		wantFD            int
+		wantStderrChecked bool
+		wantWidth         int
+	}{
+		{
+			name:              "uses stdout",
+			stdoutIsTerminal:  true,
+			wantFD:            stdoutFD,
+			wantStderrChecked: false,
+			wantWidth:         90,
+		},
+		{
+			name:              "falls back to stderr",
+			stdoutIsTerminal:  false,
+			wantFD:            stderrFD,
+			wantStderrChecked: true,
+			wantWidth:         78,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			originalIsTerminal := isTerminal
+			originalGetSize := getSize
+			t.Cleanup(func() {
+				isTerminal = originalIsTerminal
+				getSize = originalGetSize
+			})
 
-	getSize = func(fd int) (int, int, error) {
-		if fd != stdoutFD {
-			t.Fatalf("expected stdout fd, got %d", fd)
-		}
-		return 90, 0, nil
-	}
+			stdoutChecked := false
+			stderrChecked := false
+			isTerminal = func(fd int) bool {
+				switch fd {
+				case stdoutFD:
+					stdoutChecked = true
+					return tc.stdoutIsTerminal
+				case stderrFD:
+					stderrChecked = true
+					return true
+				default:
+					return false
+				}
+			}
+			getSize = func(fd int) (int, int, error) {
+				if fd != tc.wantFD {
+					t.Fatalf("expected fd %d, got %d", tc.wantFD, fd)
+				}
+				return tc.wantWidth, 0, nil
+			}
 
-	width := detectViewportWidth()
-	if !stdoutChecked {
-		t.Fatalf("expected stdout to be checked")
-	}
-	if stderrChecked {
-		t.Fatalf("expected stderr not to be checked")
-	}
-	if width != 90 {
-		t.Fatalf("expected width 90, got %d", width)
-	}
-}
-
-func TestDetectViewportWidthFallsBackToStderr(t *testing.T) {
-	originalIsTerminal := isTerminal
-	originalGetSize := getSize
-	t.Cleanup(func() {
-		isTerminal = originalIsTerminal
-		getSize = originalGetSize
-	})
-
-	stdoutFD := int(os.Stdout.Fd())
-	stderrFD := int(os.Stderr.Fd())
-	stdoutChecked := false
-	stderrChecked := false
-
-	isTerminal = func(fd int) bool {
-		switch fd {
-		case stdoutFD:
-			stdoutChecked = true
-			return false
-		case stderrFD:
-			stderrChecked = true
-			return true
-		default:
-			return false
-		}
-	}
-
-	getSize = func(fd int) (int, int, error) {
-		if fd != stderrFD {
-			t.Fatalf("expected stderr fd, got %d", fd)
-		}
-		return 78, 0, nil
-	}
-
-	width := detectViewportWidth()
-	if !stdoutChecked || !stderrChecked {
-		t.Fatalf("expected stdout and stderr checks")
-	}
-	if width != 78 {
-		t.Fatalf("expected width 78, got %d", width)
+			width := detectViewportWidth()
+			if !stdoutChecked {
+				t.Fatalf("expected stdout to be checked")
+			}
+			if stderrChecked != tc.wantStderrChecked {
+				t.Fatalf("stderrChecked = %v, want %v", stderrChecked, tc.wantStderrChecked)
+			}
+			if width != tc.wantWidth {
+				t.Fatalf("expected width %d, got %d", tc.wantWidth, width)
+			}
+		})
 	}
 }
