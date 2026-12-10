@@ -1,6 +1,6 @@
 module monks.co/pkg/table
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/charmbracelet/x/ansi v0.11.8
