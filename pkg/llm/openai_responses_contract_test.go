@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -22,19 +21,14 @@ func TestResponsesTerminalContract(t *testing.T) {
 		{"unrecognized incomplete", `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"something_new"}}}` + "\n", "something_new"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			events := make(chan StreamEvent, 100)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
-			processResponsesStream(context.Background(), io.NopCloser(strings.NewReader(tc.stream)), Model{}, events, done, errs)
-			select {
-			case err := <-errs:
-				if !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("error=%v, want %s", err, tc.want)
-				}
-			default:
+			_, events, err := runStreamResult(processResponsesStream, Model{}, tc.stream)
+			if err == nil {
 				t.Fatal("stream silently succeeded")
 			}
-			for e := range events {
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want %s", err, tc.want)
+			}
+			for _, e := range events {
 				if _, ok := e.(DoneEvent); ok {
 					t.Fatal("failure emitted DoneEvent")
 				}
@@ -44,18 +38,10 @@ func TestResponsesTerminalContract(t *testing.T) {
 }
 
 func TestResponsesIncompletePreservesUsage(t *testing.T) {
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errs := make(chan error, 1)
 	stream := `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":3,"output_tokens":7,"total_tokens":10,"input_tokens_details":{"cached_tokens":2}}}}` + "\n"
-	processResponsesStream(context.Background(), io.NopCloser(strings.NewReader(stream)), Model{}, events, done, errs)
-	select {
-	case m := <-done:
-		if m.StopReason != StopReasonMaxTokens || m.Usage.Output != 7 || m.Usage.CacheRead != 2 {
-			t.Fatalf("message=%+v", m)
-		}
-	default:
-		t.Fatal("missing terminal message")
+	m := runStream(t, processResponsesStream, Model{}, stream)
+	if m.StopReason != StopReasonMaxTokens || m.Usage.Output != 7 || m.Usage.CacheRead != 2 {
+		t.Fatalf("message=%+v", m)
 	}
 }
 
@@ -123,22 +109,8 @@ func TestResponsesContentFilterIsARefusal(t *testing.T) {
 		{"exhausted", "max_output_tokens", `{"type":"message","id":"m1","role":"assistant","content":[{"type":"output_text","text":"{\"title\":"}]}`, StopReasonMaxTokens},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			events := make(chan StreamEvent, 100)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
 			stream := `data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"` + tc.reason + `"},"output":[` + tc.output + `],"usage":{"input_tokens":3,"output_tokens":7,"total_tokens":10}}}` + "\n"
-			processResponsesStream(context.Background(), io.NopCloser(strings.NewReader(stream)), Model{}, events, done, errs)
-			select {
-			case err := <-errs:
-				t.Fatal(err)
-			default:
-			}
-			var m AssistantMessage
-			select {
-			case m = <-done:
-			default:
-				t.Fatal("missing terminal message")
-			}
+			m := runStream(t, processResponsesStream, Model{}, stream)
 			if m.StopReason != tc.want || m.Usage.Output != 7 {
 				t.Fatalf("message=%+v", m)
 			}
@@ -154,35 +126,22 @@ func TestResponsesContentFilterIsARefusal(t *testing.T) {
 }
 
 func TestResponsesIncompleteToolArgumentsRemainUnexecutable(t *testing.T) {
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errs := make(chan error, 1)
 	stream := strings.Join([]string{
 		`data: {"type":"response.output_item.added","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup"}}`,
 		`data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"query\":"}}`,
 		`data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"output":[{"type":"function_call","id":"fc_1","call_id":"call_1","name":"lookup","arguments":"{\"query\":"}],"usage":{"input_tokens":3,"output_tokens":7,"total_tokens":10}}}`,
 		"",
 	}, "\n")
-	processResponsesStream(context.Background(), io.NopCloser(strings.NewReader(stream)), Model{}, events, done, errs)
-	select {
-	case err := <-errs:
-		t.Fatal(err)
-	default:
+	m := runStream(t, processResponsesStream, Model{}, stream)
+	if m.StopReason != StopReasonMaxTokens || m.Usage.Output != 7 {
+		t.Fatalf("message=%+v", m)
 	}
-	select {
-	case m := <-done:
-		if m.StopReason != StopReasonMaxTokens || m.Usage.Output != 7 {
-			t.Fatalf("message=%+v", m)
-		}
-		if len(m.Content) != 1 {
-			t.Fatalf("content=%v", m.Content)
-		}
-		call, ok := m.Content[0].(ToolCall)
-		if !ok || call.Arguments != nil || call.ID != "call_1" {
-			t.Fatalf("call=%+v", call)
-		}
-	default:
-		t.Fatal("missing terminal result")
+	if len(m.Content) != 1 {
+		t.Fatalf("content=%v", m.Content)
+	}
+	call, ok := m.Content[0].(ToolCall)
+	if !ok || call.Arguments != nil || call.ID != "call_1" {
+		t.Fatalf("call=%+v", call)
 	}
 }
 

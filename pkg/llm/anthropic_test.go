@@ -1,9 +1,7 @@
 package llm
 
 import (
-	"context"
 	"encoding/json/v2"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -16,25 +14,8 @@ func TestProcessAnthropicStream_ReportsCacheUsage(t *testing.T) {
 		"",
 	}, "\n")
 
-	body := io.NopCloser(strings.NewReader(stream))
 	model := Model{ID: "claude", API: APIAnthropicMessages, Provider: "test"}
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
-	processAnthropicStream(context.Background(), body, model, events, done, errCh)
-
-	for range events {
-	}
-
-	select {
-	case err := <-errCh:
-		t.Fatalf("unexpected error: %v", err)
-	default:
-	}
-
-	msg := <-done
+	msg := runStream(t, processAnthropicStream, model, stream)
 	if msg.Usage.CacheRead != 6 {
 		t.Fatalf("Usage.CacheRead=%d, want %d", msg.Usage.CacheRead, 6)
 	}
@@ -496,34 +477,20 @@ func TestProcessAnthropicStream_UnknownBlockTypeDoesNotShiftIndices(t *testing.T
 		"",
 	}, "\n")
 
-	body := io.NopCloser(strings.NewReader(stream))
 	model := Model{ID: "claude-sonnet-5", API: APIAnthropicMessages, Provider: "test"}
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
-	go processAnthropicStream(context.Background(), body, model, events, done, errCh)
-	for range events {
+	msg := runStream(t, processAnthropicStream, model, stream)
+	var tool *ToolCall
+	for _, block := range msg.Content {
+		if tc, ok := block.(ToolCall); ok {
+			tool = &tc
+		}
 	}
-
-	select {
-	case msg := <-done:
-		var tool *ToolCall
-		for _, block := range msg.Content {
-			if tc, ok := block.(ToolCall); ok {
-				tool = &tc
-			}
-		}
-		if tool == nil {
-			t.Fatalf("expected a tool call in content, got %#v", msg.Content)
-		}
-		recs, ok := tool.Arguments["recommendations"].([]any)
-		if !ok || len(recs) != 1 {
-			t.Fatalf("expected parsed tool arguments, got %#v", tool.Arguments)
-		}
-	case err := <-errCh:
-		t.Fatalf("unexpected error: %v", err)
+	if tool == nil {
+		t.Fatalf("expected a tool call in content, got %#v", msg.Content)
+	}
+	recs, ok := tool.Arguments["recommendations"].([]any)
+	if !ok || len(recs) != 1 {
+		t.Fatalf("expected parsed tool arguments, got %#v", tool.Arguments)
 	}
 }
 

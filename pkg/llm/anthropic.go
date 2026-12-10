@@ -2,14 +2,12 @@ package llm
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
-	"time"
 )
 
 const anthropicAPIVersion = "2023-06-01"
@@ -188,30 +186,16 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 		return nil, err
 	}
 
-	body, err := json.Marshal(anthropicReq, json.Deterministic(true), Passthrough)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
 	baseURL := model.BaseURL
 	if baseURL == "" {
 		baseURL = "https://api.anthropic.com"
 	}
-	url := baseURL + "/v1/messages"
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
+	headers := map[string]string{
+		"anthropic-version": anthropicAPIVersion,
 	}
-
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", opts.UserAgent)
-	httpReq.Header.Set("anthropic-version", anthropicAPIVersion)
 	if model.APIKey != "" {
-		httpReq.Header.Set("x-api-key", model.APIKey)
-	}
-	if opts.SessionID != "" {
-		httpReq.Header.Set("session_id", opts.SessionID)
+		headers["x-api-key"] = model.APIKey
 	}
 	var betas []string
 	if shouldEnableAnthropicCaching(opts.CacheRetention) {
@@ -221,37 +205,16 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 		betas = append(betas, anthropicBlockBindingBeta)
 	}
 	if len(betas) > 0 {
-		httpReq.Header.Set("anthropic-beta", strings.Join(betas, ","))
+		headers["anthropic-beta"] = strings.Join(betas, ",")
 	}
 
-	client := newHTTPClient(0)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		// Network errors (connection refused, timeout, DNS failure, etc.) are retryable
-		return nil, &retryableError{
-			err:       fmt.Errorf("send request: %w", err),
-			retryable: true,
-		}
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		bodyBytes := readErrorBody(resp.Body)
-		err := fmt.Errorf("anthropic API error (status %d): %s", resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD"))
-		return nil, &retryableError{
-			err:        err,
-			retryable:  isRetryable(resp.StatusCode),
-			statusCode: resp.StatusCode,
-		}
-	}
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
-	go processAnthropicStream(ctx, resp.Body, model, events, done, errCh)
-
-	return newStreamHandle(events, done, errCh), nil
+	return startStream(ctx, model, opts, streamRequest{
+		url:         baseURL + "/v1/messages",
+		payload:     anthropicReq,
+		headers:     headers,
+		errorPrefix: "anthropic API error",
+		process:     processAnthropicStream,
+	})
 }
 
 func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (anthropicRequest, error) {
@@ -740,12 +703,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 
 	reader := bufio.NewReader(body)
 
-	var partial AssistantMessage
-	partial.Role = "assistant"
-	partial.Model = model.ID
-	partial.API = model.API
-	partial.Provider = model.Provider
-	partial.Timestamp = time.Now()
+	partial := newAssistantPartial(model)
 
 	// Track content blocks and their JSON accumulation for tool calls
 	var toolCallJSONs = make(map[int]string)
@@ -773,10 +731,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			break
 		}
 		if err != nil {
-			partial.StopReason = StopReasonError
-			partial.ErrorMessage = err.Error()
-			events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-			errCh <- newStreamFailure(model, partial, err)
+			failStream(model, &partial, events, errCh, err)
 			return
 		}
 
@@ -929,10 +884,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 				retryable:  isRetryable(status) || status == 529,
 				statusCode: status,
 			}
-			partial.StopReason = StopReasonError
-			partial.ErrorMessage = err.Error()
-			events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-			errCh <- newStreamFailure(model, partial, err)
+			failStream(model, &partial, events, errCh, err)
 			return
 
 		case "message_stop":
@@ -947,11 +899,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 
 	// A disconnected stream is not a completed answer, even if its final
 	// text delta happens to be valid JSON.
-	err := fmt.Errorf("anthropic stream ended before message_stop")
-	partial.StopReason = StopReasonError
-	partial.ErrorMessage = err.Error()
-	events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-	errCh <- newStreamFailure(model, partial, err)
+	failStream(model, &partial, events, errCh, fmt.Errorf("anthropic stream ended before message_stop"))
 }
 
 func mapAnthropicStopReason(reason string) StopReason {

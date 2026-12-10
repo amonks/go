@@ -1,9 +1,7 @@
 package llm
 
 import (
-	"context"
 	"encoding/json/v2"
-	"io"
 	"strings"
 	"testing"
 )
@@ -70,11 +68,7 @@ func testClaude55ThinkingReplay(t *testing.T, id string) {
 		`data: {"type":"content_block_stop","index":1}`,
 		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}`,
 		`data: {"type":"message_stop"}`, ""}, "\n")
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errs := make(chan error, 1)
-	processAnthropicStream(context.Background(), io.NopCloser(strings.NewReader(stream)), model, events, done, errs)
-	msg := <-done
+	msg := runStream(t, processAnthropicStream, model, stream)
 	otherProvider, otherEndpoint := model, model
 	otherProvider.Provider = "other"
 	otherEndpoint.BaseURL = "https://other.example"

@@ -436,42 +436,25 @@ func streamGoogle(ctx context.Context, model Model, req Request, opts StreamOpti
 	if err != nil {
 		return nil, &retryableError{err: err}
 	}
-	body, err := json.Marshal(converted, json.Deterministic(true), Passthrough)
-	if err != nil {
-		return nil, &retryableError{err: fmt.Errorf("marshal Google request: %w", err)}
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, googleModelURL(model)+":streamGenerateContent?alt=sse", bytes.NewReader(body))
-	if err != nil {
-		return nil, &retryableError{err: fmt.Errorf("create Google request: %w", err)}
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
-	httpReq.Header.Set("x-goog-api-key", model.APIKey)
-	httpReq.Header.Set("User-Agent", opts.UserAgent)
-	if opts.SessionID != "" {
-		httpReq.Header.Set("session_id", opts.SessionID)
-	}
-	resp, err := newHTTPClient(0).Do(httpReq)
-	if err != nil {
-		return nil, &retryableError{err: fmt.Errorf("send Google request: %w", err), retryable: true}
-	}
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		body := readErrorBody(resp.Body)
-		status := resp.StatusCode
-		if status == http.StatusBadRequest && googleKeyInvalid(body) {
-			// Google answers a bad key 400 INVALID_ARGUMENT, reason
-			// API_KEY_INVALID: a credential failure, the 401 the other
-			// providers send, and no request Rejected should report.
-			status = http.StatusUnauthorized
-		}
-		return nil, &retryableError{err: fmt.Errorf("google API error (status %d): %s", resp.StatusCode, bytes.ToValidUTF8(body, []byte("\uFFFD"))), retryable: isRetryable(status), statusCode: status}
-	}
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-	go processGoogleStream(ctx, resp.Body, model, events, done, errCh)
-	return newStreamHandle(events, done, errCh), nil
+	return startStream(ctx, model, opts, streamRequest{
+		url:     googleModelURL(model) + ":streamGenerateContent?alt=sse",
+		payload: converted,
+		headers: map[string]string{
+			"Accept":         "text/event-stream",
+			"x-goog-api-key": model.APIKey,
+		},
+		errorPrefix: "google API error",
+		remapStatus: func(status int, body []byte) int {
+			if status == http.StatusBadRequest && googleKeyInvalid(body) {
+				// Google answers a bad key 400 INVALID_ARGUMENT, reason
+				// API_KEY_INVALID: a credential failure, the 401 the other
+				// providers send, and no request Rejected should report.
+				return http.StatusUnauthorized
+			}
+			return status
+		},
+		process: processGoogleStream,
+	})
 }
 
 type googleStreamResponse struct {
@@ -506,7 +489,7 @@ type googleStreamResponse struct {
 func processGoogleStream(ctx context.Context, body io.ReadCloser, model Model, events chan<- StreamEvent, done chan<- AssistantMessage, errCh chan<- error) {
 	defer body.Close()
 	defer close(events)
-	partial := AssistantMessage{Role: "assistant", Model: model.ID, API: model.API, Provider: model.Provider, Timestamp: time.Now()}
+	partial := newAssistantPartial(model)
 	var replayParts []jsontext.Value
 	terminal := false
 	toolCount := 0

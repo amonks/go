@@ -140,16 +140,7 @@ func runGoogleStream(t *testing.T, model Model, chunks ...string) (AssistantMess
 	for _, chunk := range chunks {
 		fmt.Fprintf(&data, "data: %s\n\n", chunk)
 	}
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-	processGoogleStream(context.Background(), io.NopCloser(strings.NewReader(data.String())), model, events, done, errCh)
-	var received []StreamEvent
-	for e := range events {
-		received = append(received, e)
-	}
-	msg, err := newStreamHandle(events, done, errCh).Wait()
-	return msg, received, err
+	return runStreamResult(processGoogleStream, model, data.String())
 }
 
 func TestGoogleStreamTextThinkingUsageAndSignatures(t *testing.T) {
@@ -374,11 +365,7 @@ func TestGoogleSSEFramingAndCancellation(t *testing.T) {
 		"data:{\"candidates\":[{\"finishReason\":\"STOP\"}]}",
 		": keepalive\r\nevent: message\r\ndata: {\"candidates\":\r\ndata: [{\"finishReason\":\"STOP\"}]}\r\n\r\n",
 	} {
-		events := make(chan StreamEvent, 100)
-		done := make(chan AssistantMessage, 1)
-		errCh := make(chan error, 1)
-		processGoogleStream(context.Background(), io.NopCloser(strings.NewReader(data)), googleTestModel(), events, done, errCh)
-		if msg, err := newStreamHandle(events, done, errCh).Wait(); err != nil || msg.StopReason != StopReasonEnd {
+		if msg, _, err := runStreamResult(processGoogleStream, googleTestModel(), data); err != nil || msg.StopReason != StopReasonEnd {
 			t.Fatalf("message=%+v err=%v", msg, err)
 		}
 	}

@@ -1,8 +1,13 @@
 package llm
 
 import (
+	"bytes"
+	"context"
+	"encoding/json/v2"
+	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -44,4 +49,58 @@ const errorBodyLimit = 64 << 10
 func readErrorBody(body io.Reader) []byte {
 	b, _ := io.ReadAll(io.LimitReader(body, errorBodyLimit))
 	return b
+}
+
+type streamRequest struct {
+	url         string
+	payload     any
+	headers     map[string]string
+	errorPrefix string
+	remapStatus func(status int, body []byte) int
+	process     streamProcessor
+}
+
+func startStream(ctx context.Context, model Model, opts StreamOptions, req streamRequest) (*StreamHandle, error) {
+	body, err := json.Marshal(req.payload, json.Deterministic(true), Passthrough)
+	if err != nil {
+		return nil, &retryableError{err: fmt.Errorf("marshal request: %w", err)}
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, req.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, &retryableError{err: fmt.Errorf("create request: %w", err)}
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("User-Agent", opts.UserAgent)
+	if opts.SessionID != "" {
+		httpReq.Header.Set("session_id", opts.SessionID)
+	}
+	for k, v := range req.headers {
+		httpReq.Header.Set(k, v)
+	}
+	resp, err := newHTTPClient(0).Do(httpReq)
+	if err != nil {
+		// Network errors (connection refused, timeout, DNS failure, etc.) are retryable.
+		return nil, &retryableError{
+			err:       fmt.Errorf("send request: %w", err),
+			retryable: true,
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		bodyBytes := readErrorBody(resp.Body)
+		status := resp.StatusCode
+		if req.remapStatus != nil {
+			status = req.remapStatus(status, bodyBytes)
+		}
+		return nil, &retryableError{
+			err:        fmt.Errorf("%s (status %d): %s", req.errorPrefix, resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD")),
+			retryable:  isRetryable(status),
+			statusCode: status,
+		}
+	}
+	events := make(chan StreamEvent, 100)
+	done := make(chan AssistantMessage, 1)
+	errCh := make(chan error, 1)
+	go req.process(ctx, resp.Body, model, events, done, errCh)
+	return newStreamHandle(events, done, errCh), nil
 }

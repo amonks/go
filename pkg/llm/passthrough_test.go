@@ -10,20 +10,33 @@ import (
 	"testing"
 )
 
-type streamProcessor func(context.Context, io.ReadCloser, Model, chan<- StreamEvent, chan<- AssistantMessage, chan<- error)
-
-func runStream(t *testing.T, process streamProcessor, model Model, stream string) AssistantMessage {
-	t.Helper()
+func runStreamResult(process streamProcessor, model Model, stream string) (AssistantMessage, []StreamEvent, error) {
 	events := make(chan StreamEvent, 100)
 	done := make(chan AssistantMessage, 1)
 	errs := make(chan error, 1)
-	process(context.Background(), io.NopCloser(strings.NewReader(stream)), model, events, done, errs)
+	go process(context.Background(), io.NopCloser(strings.NewReader(stream)), model, events, done, errs)
+	var received []StreamEvent
+	for e := range events {
+		received = append(received, e)
+	}
 	select {
 	case err := <-errs:
-		t.Fatalf("stream failed: %v", err)
+		errs <- err
+		msg, err := newStreamHandle(events, nil, errs).Wait()
+		return msg, received, err
 	default:
 	}
-	return <-done
+	msg, err := newStreamHandle(events, done, errs).Wait()
+	return msg, received, err
+}
+
+func runStream(t *testing.T, process streamProcessor, model Model, stream string) AssistantMessage {
+	t.Helper()
+	msg, _, err := runStreamResult(process, model, stream)
+	if err != nil {
+		t.Fatalf("stream failed: %v", err)
+	}
+	return msg
 }
 
 // What a model writes is read as v1 read it: a tool call's repeated key leaves

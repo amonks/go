@@ -4,10 +4,33 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"strings"
 	"time"
 )
+
+type streamProcessor func(context.Context, io.ReadCloser, Model, chan<- StreamEvent, chan<- AssistantMessage, chan<- error)
+
+func newAssistantPartial(model Model) AssistantMessage {
+	return AssistantMessage{
+		Role:      "assistant",
+		Model:     model.ID,
+		API:       model.API,
+		Provider:  model.Provider,
+		Timestamp: time.Now(),
+	}
+}
+
+// failStream marks partial as errored, emits an ErrorEvent, and sends the
+// wrapped failure on errCh. Callers must return immediately afterward and
+// rely on a deferred close(events) to terminate the stream.
+func failStream(model Model, partial *AssistantMessage, events chan<- StreamEvent, errCh chan<- error, err error) {
+	partial.StopReason = StopReasonError
+	partial.ErrorMessage = err.Error()
+	events <- ErrorEvent{Reason: StopReasonError, Message: *partial}
+	errCh <- newStreamFailure(model, *partial, err)
+}
 
 // StreamEvent is an interface implemented by all stream event types.
 type StreamEvent interface {

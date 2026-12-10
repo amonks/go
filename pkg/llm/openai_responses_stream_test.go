@@ -1,8 +1,6 @@
 package llm
 
 import (
-	"context"
-	"io"
 	"strings"
 	"testing"
 )
@@ -21,27 +19,8 @@ func TestProcessResponsesStream_FunctionCallArgumentsDeltaUsesItemID(t *testing.
 		"",
 	}, "\n")
 
-	body := io.NopCloser(strings.NewReader(stream))
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
 	model := Model{ID: "gpt-5.2", API: APIOpenAIResponses, Provider: "test"}
-
-	processResponsesStream(context.Background(), body, model, events, done, errCh)
-
-	// Drain events; verify the final message contains a ToolCall with parsed arguments.
-	for range events {
-	}
-
-	select {
-	case err := <-errCh:
-		t.Fatalf("unexpected error: %v", err)
-	default:
-	}
-
-	msg := <-done
+	msg := runStream(t, processResponsesStream, model, stream)
 	if msg.Usage.CacheRead != 3 {
 		t.Fatalf("Usage.CacheRead=%d, want %d", msg.Usage.CacheRead, 3)
 	}

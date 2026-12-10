@@ -2,16 +2,13 @@ package llm
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
-	"time"
 )
 
 // OpenAI Chat Completions API types
@@ -107,65 +104,31 @@ type openAIUsage struct {
 	PromptTokensDetails *openAIPromptTokensDetails `json:"prompt_tokens_details,omitzero"`
 }
 
+func openAIAuthHeaders(apiKey string) map[string]string {
+	if apiKey == "" {
+		return nil
+	}
+	return map[string]string{"Authorization": "Bearer " + apiKey}
+}
+
 func streamOpenAICompletions(ctx context.Context, model Model, req Request, opts StreamOptions) (*StreamHandle, error) {
 	openAIReq, err := convertToOpenAIRequest(model, req, opts)
 	if err != nil {
 		return nil, err
 	}
 
-	body, err := json.Marshal(openAIReq, json.Deterministic(true), Passthrough)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
 	baseURL := model.BaseURL
 	if baseURL == "" {
 		baseURL = "https://api.openai.com"
 	}
-	url := baseURL + "/v1/chat/completions"
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", opts.UserAgent)
-	if model.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+model.APIKey)
-	}
-	if opts.SessionID != "" {
-		httpReq.Header.Set("session_id", opts.SessionID)
-	}
-
-	client := newHTTPClient(0)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		// Network errors (connection refused, timeout, DNS failure, etc.) are retryable
-		return nil, &retryableError{
-			err:       fmt.Errorf("send request: %w", err),
-			retryable: true,
-		}
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		bodyBytes := readErrorBody(resp.Body)
-		err := fmt.Errorf("openai API error (status %d): %s", resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD"))
-		return nil, &retryableError{
-			err:        err,
-			retryable:  isRetryable(resp.StatusCode),
-			statusCode: resp.StatusCode,
-		}
-	}
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
-	go processOpenAIStream(ctx, resp.Body, model, events, done, errCh)
-
-	return newStreamHandle(events, done, errCh), nil
+	return startStream(ctx, model, opts, streamRequest{
+		url:         baseURL + "/v1/chat/completions",
+		payload:     openAIReq,
+		headers:     openAIAuthHeaders(model.APIKey),
+		errorPrefix: "openai API error",
+		process:     processOpenAIStream,
+	})
 }
 
 func convertToOpenAIRequest(model Model, req Request, opts StreamOptions) (openAICompletionsRequest, error) {
@@ -369,12 +332,7 @@ func processOpenAIStream(ctx context.Context, body io.ReadCloser, model Model, e
 
 	reader := bufio.NewReader(body)
 
-	var partial AssistantMessage
-	partial.Role = "assistant"
-	partial.Model = model.ID
-	partial.API = model.API
-	partial.Provider = model.Provider
-	partial.Timestamp = time.Now()
+	partial := newAssistantPartial(model)
 
 	// Track tool calls being built. OpenAI streams tool calls with an integer index
 	// to identify which tool call is being updated (ID only appears on first delta).
@@ -405,10 +363,7 @@ func processOpenAIStream(ctx context.Context, body io.ReadCloser, model Model, e
 			break
 		}
 		if err != nil {
-			partial.StopReason = StopReasonError
-			partial.ErrorMessage = err.Error()
-			events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-			errCh <- newStreamFailure(model, partial, err)
+			failStream(model, &partial, events, errCh, err)
 			return
 		}
 
@@ -532,11 +487,7 @@ func processOpenAIStream(ctx context.Context, body io.ReadCloser, model Model, e
 	// Calculate costs
 	partial.Usage.Cost = calculateCost(partial.Usage, model.Cost)
 	if !terminal || partial.StopReason == "" {
-		err := fmt.Errorf("OpenAI stream ended without a completed choice")
-		partial.StopReason = StopReasonError
-		partial.ErrorMessage = err.Error()
-		events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-		errCh <- newStreamFailure(model, partial, err)
+		failStream(model, &partial, events, errCh, fmt.Errorf("OpenAI stream ended without a completed choice"))
 		return
 	}
 	if refused {
@@ -674,11 +625,6 @@ func streamOpenAIResponses(ctx context.Context, model Model, req Request, opts S
 		return nil, &retryableError{err: err, retryable: false}
 	}
 
-	body, err := json.Marshal(responsesReq, json.Deterministic(true), Passthrough)
-	if err != nil {
-		return nil, fmt.Errorf("marshal request: %w", err)
-	}
-
 	if model.API == APIBedrockResponses && model.APIKey == "" {
 		// OpenAI's adapter sends an empty key for the provider to refuse;
 		// a Bedrock caller holds a key minter, and one that minted
@@ -694,49 +640,14 @@ func streamOpenAIResponses(ctx context.Context, model Model, req Request, opts S
 		}
 		baseURL = "https://api.openai.com"
 	}
-	url := baseURL + "/v1/responses"
 
-	httpReq, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
-	if err != nil {
-		return nil, fmt.Errorf("create request: %w", err)
-	}
-
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("User-Agent", opts.UserAgent)
-	if model.APIKey != "" {
-		httpReq.Header.Set("Authorization", "Bearer "+model.APIKey)
-	}
-	if opts.SessionID != "" {
-		httpReq.Header.Set("session_id", opts.SessionID)
-	}
-
-	client := newHTTPClient(0)
-	resp, err := client.Do(httpReq)
-	if err != nil {
-		return nil, &retryableError{
-			err:       fmt.Errorf("send request: %w", err),
-			retryable: true,
-		}
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		defer resp.Body.Close()
-		bodyBytes := readErrorBody(resp.Body)
-		err := fmt.Errorf("%s responses API error (status %d): %s", strings.ToLower(responsesVendor(model.API)), resp.StatusCode, strings.ToValidUTF8(string(bodyBytes), "\uFFFD"))
-		return nil, &retryableError{
-			err:        err,
-			retryable:  isRetryable(resp.StatusCode),
-			statusCode: resp.StatusCode,
-		}
-	}
-
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errCh := make(chan error, 1)
-
-	go processResponsesStream(ctx, resp.Body, model, events, done, errCh)
-
-	return newStreamHandle(events, done, errCh), nil
+	return startStream(ctx, model, opts, streamRequest{
+		url:         baseURL + "/v1/responses",
+		payload:     responsesReq,
+		headers:     openAIAuthHeaders(model.APIKey),
+		errorPrefix: strings.ToLower(responsesVendor(model.API)) + " responses API error",
+		process:     processResponsesStream,
+	})
 }
 
 func convertToResponsesRequest(model Model, req Request, opts StreamOptions) (responsesAPIRequest, error) {
@@ -980,18 +891,10 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 
 	reader := bufio.NewReader(body)
 
-	var partial AssistantMessage
-	partial.Role = "assistant"
-	partial.Model = model.ID
-	partial.API = model.API
-	partial.Provider = model.Provider
-	partial.Timestamp = time.Now()
+	partial := newAssistantPartial(model)
 
 	fail := func(err error) {
-		partial.StopReason = StopReasonError
-		partial.ErrorMessage = err.Error()
-		events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-		errCh <- newStreamFailure(model, partial, err)
+		failStream(model, &partial, events, errCh, err)
 	}
 	refused := false
 	finish := func() {
@@ -1040,10 +943,7 @@ func processResponsesStream(ctx context.Context, body io.ReadCloser, model Model
 			return
 		}
 		if err != nil && err != io.EOF {
-			partial.StopReason = StopReasonError
-			partial.ErrorMessage = err.Error()
-			events <- ErrorEvent{Reason: StopReasonError, Message: partial}
-			errCh <- newStreamFailure(model, partial, err)
+			fail(err)
 			return
 		}
 

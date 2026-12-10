@@ -1,9 +1,7 @@
 package llm
 
 import (
-	"context"
 	"encoding/json/v2"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -157,10 +155,9 @@ func TestStructuredCapabilityIndependentOfForcedTools(t *testing.T) {
 }
 
 func TestOutputStreamCompletionStates(t *testing.T) {
-	type processor func(context.Context, io.ReadCloser, Model, chan<- StreamEvent, chan<- AssistantMessage, chan<- error)
 	for _, tt := range []struct {
 		name      string
-		process   processor
+		process   streamProcessor
 		stream    string
 		reason    StopReason
 		wantError bool
@@ -175,21 +172,18 @@ func TestOutputStreamCompletionStates(t *testing.T) {
 		{"responses refusal terminal", processResponsesStream, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"No\"}]}]}}\n", StopReasonRefusal, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			events := make(chan StreamEvent, 30)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
-			tt.process(context.Background(), io.NopCloser(strings.NewReader(tt.stream)), Model{}, events, done, errs)
-			select {
-			case err := <-errs:
-				if !tt.wantError {
-					t.Fatal(err)
+			msg, _, err := runStreamResult(tt.process, Model{}, tt.stream)
+			if tt.wantError {
+				if err == nil {
+					t.Fatalf("reason=%q want error", msg.StopReason)
 				}
-			case msg := <-done:
-				if tt.wantError || msg.StopReason != tt.reason {
-					t.Fatalf("reason=%q want=%q error=%v", msg.StopReason, tt.reason, tt.wantError)
-				}
-			default:
-				t.Fatal("no result")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if msg.StopReason != tt.reason {
+				t.Fatalf("reason=%q want=%q", msg.StopReason, tt.reason)
 			}
 		})
 	}
@@ -375,20 +369,13 @@ func TestDecodeOutputTakesRepeatedNamesButNotBadBytes(t *testing.T) {
 func TestUnknownProviderStopsKeepReason(t *testing.T) {
 	for _, tt := range []struct {
 		name, stream, reason string
-		process              func(context.Context, io.ReadCloser, Model, chan<- StreamEvent, chan<- AssistantMessage, chan<- error)
+		process              streamProcessor
 	}{
 		{"anthropic", `data: {"type":"message_delta","delta":{"stop_reason":"model_context_window_exceeded"}}` + "\n" + `data: {"type":"message_stop"}` + "\n", "model_context_window_exceeded", processAnthropicStream},
 		{"completions", `data: {"choices":[{"finish_reason":"future_stop"}]}` + "\ndata: [DONE]\n", "future_stop", processOpenAIStream},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			events := make(chan StreamEvent, 20)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
-			tt.process(context.Background(), io.NopCloser(strings.NewReader(tt.stream)), Model{}, events, done, errs)
-			msg, err := newStreamHandle(events, done, errs).Wait()
-			if err != nil {
-				t.Fatal(err)
-			}
+			msg := runStream(t, tt.process, Model{}, tt.stream)
 			if msg.StopReason != StopReasonError || !strings.Contains(msg.ErrorMessage, tt.reason) {
 				t.Fatalf("lost provider reason: %+v", msg)
 			}
@@ -399,22 +386,17 @@ func TestUnknownProviderStopsKeepReason(t *testing.T) {
 func TestStreamFailureRetainsPartialUsage(t *testing.T) {
 	for _, tt := range []struct {
 		name, stream string
-		process      func(context.Context, io.ReadCloser, Model, chan<- StreamEvent, chan<- AssistantMessage, chan<- error)
+		process      streamProcessor
 	}{
 		{"anthropic", `data: {"type":"message_start","message":{"usage":{"input_tokens":31,"output_tokens":2}}}` + "\n", processAnthropicStream},
 		{"completions", `data: {"usage":{"prompt_tokens":31,"completion_tokens":2,"total_tokens":33}}` + "\n", processOpenAIStream},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			events := make(chan StreamEvent, 20)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
 			model := Model{ID: "test", Cost: Cost{Input: 1, Output: 1}}
-			tt.process(context.Background(), io.NopCloser(strings.NewReader(tt.stream)), model, events, done, errs)
-			// A normal streaming consumer may already have read every event before
-			// Wait; the partial result must not depend on Wait draining ErrorEvent.
-			for range events {
-			}
-			msg, err := newStreamHandle(events, done, errs).Wait()
+			// runStreamResult drains every event before Wait, matching a normal
+			// streaming consumer whose partial result cannot depend on Wait
+			// draining ErrorEvent.
+			msg, _, err := runStreamResult(tt.process, model, tt.stream)
 			if err == nil || msg.Model != "test" || msg.Usage.Input != 31 || msg.Usage.Output != 2 || msg.Usage.Cost.Total == 0 {
 				t.Fatalf("msg=%+v err=%v", msg, err)
 			}

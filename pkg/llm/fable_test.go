@@ -115,11 +115,7 @@ func TestSummarizedThinkingReplaysUnchanged(t *testing.T) {
 				`data: {"type":"content_block_stop","index":1}`,
 				`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}`,
 				`data: {"type":"message_stop"}`, ""}, "\n")
-			events := make(chan StreamEvent, 100)
-			done := make(chan AssistantMessage, 1)
-			errs := make(chan error, 1)
-			processAnthropicStream(context.Background(), io.NopCloser(strings.NewReader(stream)), model, events, done, errs)
-			msg := <-done
+			msg := runStream(t, processAnthropicStream, model, stream)
 			req, err := convertToAnthropicRequest(model, Request{Messages: []Message{msg, ToolResultMessage{
 				ToolCallID: "call1",
 				Content:    []ContentBlock{TextContent{Text: "a b"}},
@@ -202,11 +198,7 @@ func TestThinkingDroppedCounted(t *testing.T) {
 			`{"type":"something_new"}]}}`,
 		`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
 		`data: {"type":"message_stop"}`, ""}, "\n")
-	events := make(chan StreamEvent, 100)
-	done := make(chan AssistantMessage, 1)
-	errs := make(chan error, 1)
-	processAnthropicStream(context.Background(), io.NopCloser(strings.NewReader(stream)), model, events, done, errs)
-	if msg := <-done; msg.ThinkingDropped != 2 {
+	if msg := runStream(t, processAnthropicStream, model, stream); msg.ThinkingDropped != 2 {
 		t.Errorf("ThinkingDropped = %d, want 2", msg.ThinkingDropped)
 	}
 }
