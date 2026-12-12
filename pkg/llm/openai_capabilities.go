@@ -17,7 +17,11 @@ type openAIModel struct {
 	// Every GPT-6 model's Chat Completions endpoint takes function calls
 	// only with reasoning off, and the Completions adapter sends no
 	// reasoning setting, so a GPT-6 model that always reasons takes no
-	// tools there: https://developers.openai.com/api/docs/guides/latest-model#migration-quickstart
+	// tools there. The GPT-6.2 guide says tool calling requires Responses
+	// (https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra#migration-quickstart),
+	// and the API refuses the rest, GPT-6.3 Astra's included: "Function
+	// tools with reasoning_effort are not supported ... use /v1/responses
+	// or set reasoning_effort to 'none'".
 	completionsNoTools bool
 }
 
@@ -54,6 +58,7 @@ var openAIModels = map[string]openAIModel{
 	"gpt-6.1-sol":   {efforts: openAILowToMax, completionsNoTools: true},
 	"gpt-6.2-astra": {efforts: openAILowToMax, completionsNoTools: true},
 	"gpt-6.2-sol":   {efforts: openAILowToMax, completionsNoTools: true},
+	"gpt-6.3-astra": {efforts: openAILowToMax, completionsNoTools: true},
 }
 
 // openAIFamily resolves a model id, dated snapshot or not, to its declared

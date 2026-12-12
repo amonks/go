@@ -191,16 +191,19 @@ func TestResponsesLocalValidationIsNotRetryable(t *testing.T) {
 	}
 }
 
-// GPT-6.1 Sol and both GPT-6.2 models always reason, like Astra, taking
-// low through max; Terra takes none through max. The 6.2 pages say only
-// that the API rejects none, so their levels are the API's own answer
-// (2026-11-17): "Supported values are: 'low', 'medium', 'high', 'xhigh',
-// and 'max'."
+// GPT-6.1 Sol, both GPT-6.2 models and GPT-6.3 Astra always reason,
+// like Astra, taking low through max; Terra takes none through max. The
+// 6.2 pages say only that the API rejects none, so their levels are the
+// API's own answer (2026-11-17): "Supported values are: 'low', 'medium',
+// 'high', 'xhigh', and 'max'." The 6.3 Astra page names the five itself.
+// Persistent reasoning, the 6.3 Astra beta, is no effort: the API refuses
+// "persistent" there, and the adapter has no level that sends it.
 // https://developers.openai.com/api/docs/models/gpt-6.1-sol
 // https://developers.openai.com/api/docs/models/gpt-6.1-terra
 // https://developers.openai.com/api/docs/models/gpt-6.2-astra
 // https://developers.openai.com/api/docs/models/gpt-6.2-sol
-func TestResponsesGPT61AndGPT62(t *testing.T) {
+// https://developers.openai.com/api/docs/models/gpt-6.3-astra
+func TestResponsesGPT61Through63(t *testing.T) {
 	for _, tc := range []struct {
 		id      string
 		offOK   bool
@@ -210,6 +213,7 @@ func TestResponsesGPT61AndGPT62(t *testing.T) {
 		{"gpt-6.1-terra", true, []ThinkingLevel{ThinkingOff, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}},
 		{"gpt-6.2-astra", false, []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}},
 		{"gpt-6.2-sol", false, []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}},
+		{"gpt-6.3-astra", false, []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			model := Model{ID: tc.id, API: APIOpenAIResponses}
@@ -302,12 +306,14 @@ func TestResponsesGPT5Families(t *testing.T) {
 // Every GPT-6 model's Chat Completions endpoint takes function calls only
 // with reasoning off, and the adapter sends no reasoning setting there, so
 // the models that always reason take no tools on Chat Completions at all;
-// the ones that can stop reasoning keep them.
-// https://developers.openai.com/api/docs/guides/latest-model#migration-quickstart
+// the ones that can stop reasoning keep them. The API says so in its
+// refusal (probed 2026-11-17 and 2026-12-12): "use /v1/responses or set
+// reasoning_effort to 'none'".
+// https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra#migration-quickstart
 func TestChatCompletionsToolsOnGPT6(t *testing.T) {
 	tools := Request{Tools: []Tool{{Name: "lookup", Parameters: struct{}{}}}}
 	for id, toolsOK := range map[string]bool{
-		"gpt-6-astra": false, "gpt-6.1-sol": false, "gpt-6.2-astra": false, "gpt-6.2-sol": false, "gpt-6.2-sol-2026-11-17": false,
+		"gpt-6-astra": false, "gpt-6.1-sol": false, "gpt-6.2-astra": false, "gpt-6.2-sol": false, "gpt-6.2-sol-2026-11-17": false, "gpt-6.3-astra": false,
 		"gpt-6-sol": true, "gpt-6-luna": true, "gpt-6.1-terra": true, "some-compatible-model": true,
 	} {
 		model := Model{ID: id, API: APIOpenAICompletions}
