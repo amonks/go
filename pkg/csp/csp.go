@@ -62,9 +62,13 @@ import (
 //     same-origin embed somebody adds later.
 //
 //   - form-action 'self' keeps an injected form from posting what it
-//     collected somewhere else. No form in the tree names a
-//     cross-origin action. The improvement widget submits to cc on
+//     collected somewhere else. Almost no form in the tree names a
+//     cross-origin action — the improvement widget submits to cc on
 //     its current origin, on domains where cc permits that operation.
+//     A page that intentionally seeds an external form (music's
+//     console intake page posting to MusicBrainz's release editor)
+//     states its own form-action, and Policy leaves form-action 'self'
+//     off beside it (GovernsFormAction).
 //
 //   - object-src 'none' retires the plugin vectors. There is no
 //     <object> or <embed> anywhere in the fleet.
@@ -76,18 +80,29 @@ import (
 // script-src closes. It is where policies like this one usually die.
 const Directives = "base-uri 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'"
 
+// directivesWithoutFormAction is Directives with form-action 'self'
+// omitted, stated beside a response whose own policy already governs
+// form-action (GovernsFormAction): base-uri, frame-ancestors,
+// object-src, and ScriptPolicy remain enforced.
+const directivesWithoutFormAction = "base-uri 'self'; frame-ancestors 'self'; object-src 'none'"
+
 // Policy is the policy the fleet states for a page beside the
 // response's own, own (empty when the response states none; several
-// comma-joined): Directives, and ScriptPolicy with the request's nonce
-// unless own already governs scripts. A browser enforces both policies,
-// and two policies intersect, so this one can only ever subtract from
-// what the response allowed itself. No report-uri: where reports go is
-// the stater's to say.
+// comma-joined): Directives — leaving off form-action 'self' when own
+// already governs form-action — and ScriptPolicy with the request's
+// nonce unless own already governs scripts. A browser enforces both
+// policies, and two policies intersect, so this one can only ever
+// subtract from what the response allowed itself. No report-uri: where
+// reports go is the stater's to say.
 func Policy(nonce, own string) string {
-	if GovernsScripts(own) {
-		return Directives
+	base := Directives
+	if GovernsFormAction(own) {
+		base = directivesWithoutFormAction
 	}
-	return Directives + "; " + ScriptPolicy(nonce)
+	if GovernsScripts(own) {
+		return base
+	}
+	return base + "; " + ScriptPolicy(nonce)
 }
 
 // ContentPolicy is the policy a content-only domain states for every
@@ -176,6 +191,32 @@ func ScriptPolicy(nonce string) string {
 // Several policies, as a comma-joined header carries them, answer if
 // any one does.
 func GovernsScripts(policy string) bool {
+	return hasDirective(policy, func(name string) bool {
+		switch name {
+		case "sandbox", "default-src", "script-src":
+			return true
+		}
+		return false
+	})
+}
+
+// GovernsFormAction reports whether a policy already states a
+// form-action directive, in which case Policy leaves form-action 'self'
+// off beside it so the response's own form-action governs where forms
+// may submit while base-uri, frame-ancestors, object-src, and
+// ScriptPolicy remain enforced.
+//
+// Only form-action answers: default-src does not fall back for
+// form-action in CSP3, and an unrelated directive must not grant a
+// silent opt-out. Directive names are parsed identically to
+// GovernsScripts (CSP3 § 2.2.1), across comma-joined policies.
+func GovernsFormAction(policy string) bool {
+	return hasDirective(policy, func(name string) bool {
+		return name == "form-action"
+	})
+}
+
+func hasDirective(policy string, match func(string) bool) bool {
 	for one := range strings.SplitSeq(policy, ",") {
 		for directive := range strings.SplitSeq(one, ";") {
 			// A directive's name runs to the first ASCII whitespace, a tab
@@ -185,8 +226,7 @@ func GovernsScripts(policy string) bool {
 			if len(fields) == 0 {
 				continue
 			}
-			switch strings.ToLower(fields[0]) {
-			case "sandbox", "default-src", "script-src":
+			if match(strings.ToLower(fields[0])) {
 				return true
 			}
 		}

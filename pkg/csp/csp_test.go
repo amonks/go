@@ -54,11 +54,46 @@ func TestGovernsScripts(t *testing.T) {
 	}
 }
 
-// The fleet's policy beside a response's own: the directives always,
-// and the script policy unless the response already governs scripts —
-// the rule the proxy and pkg/browsertest share.
+// The fleet's policy beside a response's own: the directives always
+// (leaving off form-action 'self' when the response governs
+// form-action itself), and the script policy unless the response
+// already governs scripts — the rule the proxy and pkg/browsertest
+// share.
+func TestGovernsFormAction(t *testing.T) {
+	for _, tc := range []struct {
+		policy string
+		want   bool
+	}{
+		{"", false},
+		{"frame-ancestors 'self'", false},
+		{"img-src https://example.com", false},
+		// default-src does not fall back for form-action in CSP3.
+		{"default-src 'none'", false},
+		{"sandbox", false},
+		{"form-action 'self'", true},
+		{"form-action 'self' https://musicbrainz.org", true},
+		{"  Form-Action 'none'", true},
+		// Any ASCII whitespace ends the name.
+		{"form-action\t'self'", true},
+		{"form-action\r\n'self'", true},
+		// A directive the browser does not know governs nothing.
+		{"form-action-typo 'self'", false},
+		{"form-actions 'self'", false},
+		// A second policy, as a comma-joined header carries it.
+		{"frame-ancestors 'self', form-action 'self' https://musicbrainz.org", true},
+		// A directive's name, not text elsewhere in the policy.
+		{"img-src https://example.com/form-action/", false},
+		{"report-uri /form-action", false},
+	} {
+		if got := GovernsFormAction(tc.policy); got != tc.want {
+			t.Errorf("GovernsFormAction(%q) = %v, want %v", tc.policy, got, tc.want)
+		}
+	}
+}
+
 func TestPolicy(t *testing.T) {
 	const directives = "base-uri 'self'; frame-ancestors 'self'; form-action 'self'; object-src 'none'"
+	const noFormAction = "base-uri 'self'; frame-ancestors 'self'; object-src 'none'"
 	if Directives != directives {
 		t.Fatalf("Directives = %q, want %q", Directives, directives)
 	}
@@ -67,8 +102,12 @@ func TestPolicy(t *testing.T) {
 	}{
 		{"", directives + "; " + ScriptPolicy("n")},
 		{"frame-ancestors 'none'", directives + "; " + ScriptPolicy("n")},
+		{"img-src https://example.com", directives + "; " + ScriptPolicy("n")},
 		{"sandbox", directives},
 		{"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'", directives},
+		{"form-action 'self' https://musicbrainz.org", noFormAction + "; " + ScriptPolicy("n")},
+		{"sandbox; form-action 'none'", noFormAction},
+		{"default-src 'none'", directives},
 	} {
 		if got := Policy("n", tc.own); got != tc.want {
 			t.Errorf("Policy(n, %q) = %q, want %q", tc.own, got, tc.want)
