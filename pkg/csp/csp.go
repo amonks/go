@@ -40,17 +40,12 @@ import (
 //
 // The directives:
 //
-//   - base-uri 'self' earns its place first, and its real argument is
-//     ScriptPolicy rather than the markup. Every chrome
-//     emits a <base href> (pkg/opsui, pkg/templib, pkg/gameui, and the
-//     apps with layouts of their own) and nearly every URL the fleet
-//     writes is relative to it. A nonce-based script-src is trivially
-//     bypassed without this directive: inject a <base> naming your own
-//     host, and every relative <script src> on the page resolves there
-//     instead — carrying the nonce along, which authorizes your copy.
-//     base-uri is a precondition for a nonce policy, not a small win
-//     beside it. Every base in the tree is a same-origin path, so
-//     'self' admits all of them.
+//   - base-uri 'self' protects the scripts authorized by ScriptPolicy.
+//     The fleet's page layouts emit a same-origin <base href>, and nearly
+//     every script URL is relative to that base. Without base-uri, an
+//     injected <base> could redirect those requests to another origin.
+//     The original script tags would still carry their nonces, authorizing
+//     scripts served by that origin. 'self' allows every base the layouts use.
 //
 //   - frame-ancestors 'self' is the clickjacking gate, which the fleet
 //     has never had in any form — nothing sets X-Frame-Options either.
