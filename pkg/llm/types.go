@@ -26,6 +26,12 @@ const (
 	// API on bedrock-runtime: the Responses wire, carrying the models
 	// Bedrock serves, under their own declarations.
 	APIBedrockResponses API = "bedrock-responses"
+	// APIZaiMessages is Z.ai's Anthropic-compatible Messages API: the
+	// Messages wire, carrying Z.ai's GLM models, under their own
+	// declarations. No adapter streams it — the fleet reaches GLM only
+	// through llmproxy's Z.ai pass-through, whose callers speak the wire
+	// themselves — so a Model on it is declared, never streamed.
+	APIZaiMessages API = "zai-messages"
 	// APIGoogleGenerateContent is the Gemini Developer API.
 	APIGoogleGenerateContent API = "google-generate-content"
 )

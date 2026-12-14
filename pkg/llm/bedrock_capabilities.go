@@ -26,15 +26,6 @@ var bedrockModels = map[string]bedrockModel{
 	"global.amazon.ergo-1.0": {efforts: []string{"low", "medium", "high", "xhigh", "max"}, window: 1_000_000},
 }
 
-// BedrockContextWindow is the context window, in tokens, of a model the
-// package declares on Bedrock, as its model card states it; false for
-// one it doesn't declare. llmproxy's Bedrock pass-through bounds a
-// request's size by it.
-func BedrockContextWindow(id string) (int, bool) {
-	m, ok := bedrockModels[id]
-	return m.window, ok
-}
-
 // bedrockModelKnown reports whether the package declares id on Bedrock.
 func bedrockModelKnown(id string) bool {
 	_, ok := bedrockModels[id]
@@ -42,16 +33,21 @@ func bedrockModelKnown(id string) bool {
 }
 
 // ReadsTextAlone reports whether the package knows the model takes no
-// image input — a declared Bedrock model whose card names text as its
-// only input modality — and so refuses a request carrying one before
-// sending it. Like SupportsToolChoice it states a known restriction: an
-// unknown model gets no such claim, and the provider decides.
+// image input — a declared Bedrock or Z.ai model whose page names text
+// as its only input modality — and so refuses a request carrying one
+// before sending it. Like SupportsToolChoice it states a known
+// restriction: an unknown model gets no such claim, and the provider
+// decides.
 func (m Model) ReadsTextAlone() bool {
-	if m.API != APIBedrockResponses {
-		return false
+	switch m.API {
+	case APIBedrockResponses:
+		model, ok := bedrockModels[m.ID]
+		return ok && !model.images
+	case APIZaiMessages:
+		model, ok := zaiModels[m.ID]
+		return ok && !model.images
 	}
-	model, ok := bedrockModels[m.ID]
-	return ok && !model.images
+	return false
 }
 
 // requestHasImages reports whether any message of the request carries an
