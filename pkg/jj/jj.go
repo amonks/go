@@ -296,6 +296,24 @@ func (c *Client) ResolveCommitID(path, revset string) (string, error) {
 		"--ignore-working-copy", "log", "--no-graph", "-r", "exactly("+revset+", 1)", "-T", "commit_id")
 }
 
+// ResolveChangeID returns the change ID of the one commit revset names,
+// read without touching the working copy (--ignore-working-copy). Like
+// ResolveCommitID, it takes no snapshot, does not fail on a stale
+// working copy, and wraps revset in exactly(…, 1) so empty or
+// multi-commit revsets return an error.
+//
+// Prefer ResolveChangeID over ResolveCommitID when a caller wants to pin
+// a mutable change across rewrites (for instance by passing
+// change_id(<id>) to a subsequent jj new) rather than freezing a single
+// historical commit snapshot.
+func (c *Client) ResolveChangeID(path, revset string) (string, error) {
+	if strings.TrimSpace(revset) == "" {
+		return "", fmt.Errorf("revset is required")
+	}
+	return jjOutputString(path, "jj log change id",
+		"--ignore-working-copy", "log", "--no-graph", "-r", "exactly("+revset+", 1)", "-T", "change_id")
+}
+
 // DiffStat returns the diff stat between two revisions.
 func (c *Client) DiffStat(workspacePath, from, to string) (string, error) {
 	output, err := jjCombinedOutput(workspacePath, "jj diff --stat", "diff", "--from", from, "--to", to, "--stat")

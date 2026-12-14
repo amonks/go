@@ -1015,6 +1015,83 @@ func TestResolveCommitID_RequiresExactlyOne(t *testing.T) {
 	}
 }
 
+func TestResolveChangeID_DoesNotSnapshot(t *testing.T) {
+	tmpDir, client := initTestRepo(t)
+	wantChangeID, err := client.CurrentChangeID(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeCommit, err := client.ResolveCommitID(tmpDir, "@")
+	if err != nil {
+		t.Fatalf("resolve commit @: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "unseen.txt"), []byte("not yet snapshotted\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := client.ResolveChangeID(tmpDir, "@")
+	if err != nil {
+		t.Fatalf("ResolveChangeID @: %v", err)
+	}
+	if got != wantChangeID {
+		t.Errorf("ResolveChangeID @ = %q, want %q", got, wantChangeID)
+	}
+	// Verify ResolveChangeID did not snapshot unseen.txt into @.
+	afterCommit, err := client.ResolveCommitID(tmpDir, "@")
+	if err != nil {
+		t.Fatalf("resolve commit @ after ResolveChangeID: %v", err)
+	}
+	if afterCommit != beforeCommit {
+		t.Errorf("commit at @ changed from %s to %s: ResolveChangeID snapshotted the working copy", beforeCommit, afterCommit)
+	}
+	// Confirm an ordinary jj command does see the edit, proving the test is meaningful.
+	if snapCommit, err := client.CurrentCommitID(tmpDir); err != nil {
+		t.Fatal(err)
+	} else if snapCommit == beforeCommit {
+		t.Fatal("the edit never changed @; the test proves nothing")
+	}
+}
+
+func TestResolveChangeID_StaleWorkingCopyAndCardinality(t *testing.T) {
+	repoPath, wsPath, wsChangeID, client := staleFixture(t)
+
+	mainChangeID, err := client.ChangeIDAt(repoPath, "main")
+	if err != nil {
+		t.Fatalf("change id of main: %v", err)
+	}
+	rootChangeID, err := client.ChangeIDAt(repoPath, "root()")
+	if err != nil {
+		t.Fatalf("change id of root(): %v", err)
+	}
+
+	// Non-@ revsets resolve cleanly from a stale workspace.
+	for _, tc := range []struct {
+		revset string
+		want   string
+	}{
+		{"root()", rootChangeID},
+		{"main", mainChangeID},
+		{mainChangeID, mainChangeID},
+		{wsChangeID, wsChangeID},
+	} {
+		got, err := client.ResolveChangeID(wsPath, tc.revset)
+		if err != nil {
+			t.Errorf("ResolveChangeID(%q) on stale workspace: %v", tc.revset, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("ResolveChangeID(%q) = %q, want %q", tc.revset, got, tc.want)
+		}
+	}
+
+	// Empty, whitespace-only, empty-set, and multi-commit revsets fail.
+	for _, revset := range []string{"", "   ", "none()", "all()"} {
+		if got, err := client.ResolveChangeID(wsPath, revset); err == nil {
+			t.Errorf("ResolveChangeID(%q) = %q, want an error", revset, got)
+		}
+	}
+}
+
 // Every operation on a repo replaces its op heads, so the directory
 // holding them changes with each one — from any of the repo's
 // workspaces, since they share the one op log.
