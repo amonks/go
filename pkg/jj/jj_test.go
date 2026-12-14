@@ -302,6 +302,38 @@ func TestHasConflicts(t *testing.T) {
 	}
 }
 
+func TestChangeIDsForRevset(t *testing.T) {
+	tmpDir, client := initTestRepo(t)
+
+	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id1, err := client.CurrentChangeID(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, err := client.NewChange(tmpDir, "@")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "b.txt"), []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	id3, err := client.NewChange(tmpDir, "@")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := client.ChangeIDsForRevset(tmpDir, id1+"::"+id3)
+	if err != nil {
+		t.Fatalf("ChangeIDsForRevset: %v", err)
+	}
+	want := []string{id3, id2, id1}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ChangeIDsForRevset = %v, want %v", got, want)
+	}
+}
+
 func TestConflictedInRange(t *testing.T) {
 	tmpDir, client := initTestRepo(t)
 
@@ -312,6 +344,59 @@ func TestConflictedInRange(t *testing.T) {
 
 	if len(conflicts) != 0 {
 		t.Fatalf("expected no conflicts, got %v", conflicts)
+	}
+}
+
+func TestConflictedInRange_Multiple(t *testing.T) {
+	tmpDir, client := initTestRepo(t)
+
+	// Base commit with a.txt = "base".
+	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	baseID, err := client.CurrentChangeID(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Branch 1: rewrite a.txt to "main".
+	mainID, err := client.NewChange(tmpDir, baseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Branch 2: stack of two commits off base, first conflicts on a.txt and
+	// second inherits the conflict while also touching b.txt.
+	c1, err := client.NewChange(tmpDir, baseID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "a.txt"), []byte("side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c2, err := client.NewChange(tmpDir, c1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "b.txt"), []byte("extra\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rebase c1::c2 onto mainID so both c1 and c2 are conflicted.
+	if err := client.Rebase(tmpDir, c1+"::"+c2, mainID); err != nil {
+		t.Fatalf("Rebase: %v", err)
+	}
+
+	got, err := client.ConflictedInRange(tmpDir, mainID+".."+c2)
+	if err != nil {
+		t.Fatalf("ConflictedInRange: %v", err)
+	}
+	want := []string{c2, c1}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ConflictedInRange = %v, want %v", got, want)
 	}
 }
 

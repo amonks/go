@@ -230,7 +230,7 @@ func (c *Client) ChangeIDAt(workspacePath, rev string) (string, error) {
 
 // ChangeIDsForRevset returns change IDs for the given revset.
 func (c *Client) ChangeIDsForRevset(workspacePath, revset string) ([]string, error) {
-	return logLinesForRevset(workspacePath, revset, "change_id", "jj log change ids")
+	return logLinesForRevset(workspacePath, revset, `change_id ++ "\n"`, "jj log change ids")
 }
 
 // CommitIDsForRevset returns commit IDs for the given revset, one per
@@ -453,7 +453,7 @@ func isFileNotFoundOutput(output []byte) bool {
 
 // ConflictedInRange returns change IDs with conflicts in the given revset.
 func (c *Client) ConflictedInRange(workspacePath, revset string) ([]string, error) {
-	return logLinesForRevset(workspacePath, revset, "if(conflict, change_id)", "jj log conflicts")
+	return logLinesForRevset(workspacePath, revset, `if(conflict, change_id ++ "\n")`, "jj log conflicts")
 }
 
 // HasConflicts reports whether the revision has any conflicts.
