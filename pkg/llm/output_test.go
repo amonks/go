@@ -293,7 +293,7 @@ func TestStructuredOutputKnownFamilies(t *testing.T) {
 		{"claude-opus-4-5-20251101", APIAnthropicMessages, false},
 		{"claude-opus-4-6", APIAnthropicMessages, true},
 		// Shuts down on 2027-05-07, where 3.5 Flash routes on to 3.6
-		// Flash with no shutdown: https://ai.google.dev/gemini-api/docs/deprecations
+		// Flash with no shutdown: https://aistudio.google.com/docs/deprecations
 		{"gemini-3.1-flash-lite", APIGoogleGenerateContent, false},
 		{"gemini-3.5-flash", APIGoogleGenerateContent, true},
 		// Open only to organizations Anthropic verifies, and to Project

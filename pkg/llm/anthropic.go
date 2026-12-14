@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -270,6 +271,12 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 			anthropicReq.Thinking = &anthropicThinking{Type: "disabled"}
 		}
 	case opts.ThinkingLevel != "":
+		// A level the model doesn't take is refused here, as the other
+		// adapters refuse theirs, rather than sent for the API to refuse
+		// or, on a manual budget, quietly sent as another.
+		if !anthropicTakesLevel(model, opts.ThinkingLevel) {
+			return anthropicRequest{}, fmt.Errorf("anthropic model %s does not support thinking level %q", model.ID, opts.ThinkingLevel)
+		}
 		if modelUsesAdaptiveThinking(model.ID) {
 			anthropicReq.Thinking = &anthropicThinking{Type: "adaptive"}
 			anthropicReq.OutputConfig = &anthropicOutputConfig{
@@ -487,10 +494,36 @@ func modelBindsEveryAccount(id string) bool {
 	return false
 }
 
-// modelTakesMaxEffort reports the families the adapter offers effort
-// max on.
-func modelTakesMaxEffort(id string) bool {
-	return modelIsClaude55(id) || modelIsFable(id)
+// withoutXHighModelPrefixes lists the adaptive families Anthropic's
+// effort page leaves out of xhigh's list though they are on max's — "Not
+// every model that supports max supports xhigh". Every other adaptive
+// family takes both:
+// https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels
+var withoutXHighModelPrefixes = []string{
+	"claude-opus-4-6",
+	"claude-sonnet-4-6",
+}
+
+// anthropicTakesLevel reports whether the adapter can send level to the
+// model: off unless the model always thinks; on the adaptive families,
+// each effort the effort page lists for it (minimal is sent as low); on
+// the older ones, a manual budget that fits beneath the model's known
+// output ceiling, and nothing above xhigh's.
+func anthropicTakesLevel(m Model, level ThinkingLevel) bool {
+	switch level {
+	case ThinkingOff:
+		return !modelAlwaysThinks(m.ID)
+	case ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax:
+	default:
+		return false
+	}
+	if modelUsesAdaptiveThinking(m.ID) {
+		if level == ThinkingXHigh {
+			return !slices.ContainsFunc(withoutXHighModelPrefixes, func(prefix string) bool { return strings.HasPrefix(m.ID, prefix) })
+		}
+		return true
+	}
+	return level != ThinkingMax && (m.MaxTokens == 0 || thinkingBudget(level) < m.MaxTokens)
 }
 
 func modelIsHaiku55(id string) bool {

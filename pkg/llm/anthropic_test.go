@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -566,6 +567,68 @@ func TestManualThinkingFitsOutputBudget(t *testing.T) {
 		_, err := convertToAnthropicRequest(model, Request{}, StreamOptions{ThinkingLevel: ThinkingHigh, MaxTokens: &cap})
 		if (err != nil) != (cap == 32000) {
 			t.Errorf("cap %d: %v", cap, err)
+		}
+	}
+}
+
+// The effort page lists the models that take each of the two top
+// levels, and "Not every model that supports max supports xhigh": the
+// 4.6 models are on max's list and not on xhigh's. Every declared model
+// that takes an effort is pinned here to the page's lists; Haiku 4.5
+// takes no effort, its levels being this adapter's budgets
+// (TestManualThinkingFitsOutputBudget).
+// https://platform.claude.com/docs/en/build-with-claude/effort#effort-levels
+func TestAnthropicTopEffortsFollowTheEffortPage(t *testing.T) {
+	takesXHigh := []string{
+		"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+		"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2",
+		"claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7",
+		"claude-sonnet-5-5", "claude-sonnet-5", "claude-haiku-5-5",
+	}
+	takesMax := append([]string{"claude-opus-4-6", "claude-sonnet-4-6"}, takesXHigh...)
+	for _, id := range append(slices.Clone(anthropicModels), "claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2") {
+		if id == "claude-haiku-4-5" {
+			continue
+		}
+		model := Model{ID: id, API: APIAnthropicMessages}
+		if got, want := model.SupportsThinkingLevel(ThinkingXHigh), slices.Contains(takesXHigh, id); got != want {
+			t.Errorf("%s takes xhigh: %v, the effort page says %v", id, got, want)
+		}
+		if got, want := model.SupportsThinkingLevel(ThinkingMax), slices.Contains(takesMax, id); got != want {
+			t.Errorf("%s takes max: %v, the effort page says %v", id, got, want)
+		}
+	}
+}
+
+// A level the model doesn't take is refused before a request is built,
+// as the other adapters refuse theirs, rather than sent for the API to
+// refuse or quietly turned into another budget.
+func TestAnthropicRefusesLevelsItDoesNotTake(t *testing.T) {
+	for _, tc := range []struct {
+		id     string
+		level  ThinkingLevel
+		effort string
+	}{
+		{"claude-opus-4-6", ThinkingXHigh, ""},
+		{"claude-sonnet-4-6", ThinkingXHigh, ""},
+		{"claude-opus-4-6", ThinkingMax, "max"},
+		{"claude-sonnet-4-6", ThinkingMax, "max"},
+		{"claude-opus-4-7", ThinkingXHigh, "xhigh"},
+		{"claude-sonnet-5", ThinkingMax, "max"},
+		{"claude-haiku-4-5", ThinkingMax, ""},
+		{"claude-sonnet-5", "bogus", ""},
+	} {
+		req, err := convertToAnthropicRequest(Model{ID: tc.id, MaxTokens: 128000}, Request{}, StreamOptions{ThinkingLevel: tc.level})
+		if tc.effort == "" {
+			if err == nil {
+				t.Errorf("%s at %s: built %+v, want a refusal", tc.id, tc.level, req.OutputConfig)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s at %s: %v", tc.id, tc.level, err)
+		} else if req.OutputConfig == nil || req.OutputConfig.Effort != tc.effort {
+			t.Errorf("%s at %s: sent %+v, want effort %s", tc.id, tc.level, req.OutputConfig, tc.effort)
 		}
 	}
 }

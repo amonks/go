@@ -121,16 +121,7 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	case APIZaiMessages:
 		return zaiThinking(m.ID, level)
 	case APIAnthropicMessages:
-		switch level {
-		case ThinkingOff:
-			return !modelAlwaysThinks(m.ID)
-		case ThinkingMax:
-			return modelTakesMaxEffort(m.ID)
-		case ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh:
-			return modelUsesAdaptiveThinking(m.ID) || m.MaxTokens == 0 || thinkingBudget(level) < m.MaxTokens
-		default:
-			return false
-		}
+		return anthropicTakesLevel(m, level)
 	default:
 		return false
 	}

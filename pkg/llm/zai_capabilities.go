@@ -51,10 +51,12 @@ var zaiLowHighMax = []string{"low", "high", "max"}
 //     high, medium, low and minimal; "none or minimal indicate that the
 //     model stops thinking; low/medium are mapped to high; xhigh is
 //     mapped to max". Text alone, 1M.
-//   - GLM-5.1, 5, 4.7, 4.6, 4.5 and 4.5-Air think as they decide, take
-//     no effort ("reasoning_effort ... only supported by GLM-5.2 and
-//     above"), and may be told not to think. Text alone; 200K windows,
-//     4.5's 128K.
+//   - GLM-5.1, 5, 4.7, 4.6, 4.5 and 4.5-Air take no effort
+//     ("reasoning_effort ... only supported by GLM-5.2 and above") and
+//     may be told not to think; 5.1, 5 and 4.7 think by default, and 4.6
+//     and the 4.5 models as they decide ("different from the default
+//     hybrid thinking in GLM-4.6", .../thinking-mode). Text alone; 200K
+//     windows, 4.5's 128K.
 //
 // glm-5-turbo has a page but no price, so it stays out (llmproxy's
 // leftOut). A model leaves the table once Z.ai says it is leaving; its

@@ -25,16 +25,16 @@ var (
 )
 
 // gemini4Hop is every Gemini 4 model's streaming hop:
-// https://ai.google.dev/gemini-api/docs/generate-content/long-decode
+// https://aistudio.google.com/docs/long-decode?generate-content=true
 const gemini4Hop = 65536
 
 // googleModels lists documented text-generation families, not a guess
 // based on the "gemini-" prefix or Models API visibility. Sources:
-// https://ai.google.dev/gemini-api/docs/generate-content/thinking
-// https://ai.google.dev/gemini-api/docs/generate-content/structured-output
+// https://aistudio.google.com/docs/thinking?generate-content=true
+// https://aistudio.google.com/docs/structured-output?generate-content=true
 // https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking
 //
-// An id leaves the list once https://ai.google.dev/gemini-api/docs/deprecations
+// An id leaves the list once https://aistudio.google.com/docs/deprecations
 // dates its shutdown, or Google withdraws it from keys like ours: 3.1
 // Flash-Lite left on 2026-11-30, its shutdown dated 2027-05-07; every 2.5
 // model is closed to keys that never used one — ours answers 404, "no
@@ -55,8 +55,8 @@ var googleModels = map[string]googleModel{
 	"gemini-3.8-flash":                   {levels: geminiLowToHigh},
 	"gemini-4-carbon":                    {levels: geminiLowToHigh, longDecodeHop: gemini4Hop},
 	// The Geminis that add xhigh:
-	// https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-hydrogen
-	// https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-neon
+	// https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen
+	// https://aistudio.google.com/docs/whats-new-gemini-4-neon
 	"gemini-4-hydrogen": {levels: geminiLowToXHigh, longDecodeHop: gemini4Hop},
 	"gemini-4-neon":     {levels: geminiLowToXHigh, longDecodeHop: gemini4Hop},
 }
