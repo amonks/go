@@ -19,12 +19,14 @@ type googleModel struct {
 }
 
 var (
-	geminiMinimalToHigh = []ThinkingLevel{ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}
-	geminiLowToHigh     = []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh}
-	geminiLowToXHigh    = []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}
+	geminiMinimalToHigh  = []ThinkingLevel{ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}
+	geminiLowToHigh      = []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh}
+	geminiLowToXHigh     = []ThinkingLevel{ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}
+	geminiMinimalToXHigh = []ThinkingLevel{ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}
 )
 
-// gemini4Hop is every Gemini 4 model's streaming hop:
+// gemini4Hop is every Gemini 4 model's streaming hop, Helium's
+// included, though its id names no generation:
 // https://aistudio.google.com/docs/long-decode?generate-content=true
 const gemini4Hop = 65536
 
@@ -59,6 +61,12 @@ var googleModels = map[string]googleModel{
 	// https://aistudio.google.com/docs/whats-new-gemini-4-neon
 	"gemini-4-hydrogen": {levels: geminiLowToXHigh, longDecodeHop: gemini4Hop},
 	"gemini-4-neon":     {levels: geminiLowToXHigh, longDecodeHop: gemini4Hop},
+	// Helium, Hydrogen's successor, adds minimal below them. Its docs
+	// name it gemini-helium alone; the Models API also lists
+	// gemini-4-helium, which answers as gemini-helium and whose pages
+	// redirect there, so that alias is left out:
+	// https://aistudio.google.com/docs/whats-new-gemini-helium
+	"gemini-helium": {levels: geminiMinimalToXHigh, longDecodeHop: gemini4Hop},
 }
 
 func googleThinkingLevels(id string) []ThinkingLevel { return googleModels[id].levels }

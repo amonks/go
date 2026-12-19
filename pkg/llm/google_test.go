@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -90,6 +91,7 @@ func TestGoogleCapabilities(t *testing.T) {
 		{"gemini-4-carbon", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh}},
 		{"gemini-4-hydrogen", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
 		{"gemini-4-neon", []ThinkingLevel{"", ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
+		{"gemini-helium", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh}},
 		// https://aistudio.google.com/docs/models/gemini-robotics-er-2-preview
 		{"gemini-robotics-er-2-preview", []ThinkingLevel{"", ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh}},
 	} {
@@ -632,20 +634,32 @@ func TestGooglePositionalResultsBecomeIdentifiedAcrossReplayScopes(t *testing.T)
 	}
 }
 
-// Hydrogen's and Neon's fourth level goes out as the GenerateContent
+// Hydrogen's, Neon's and Helium's xhigh goes out as the GenerateContent
 // enum's XHIGH, the spelling its API reference lists and live requests to
-// both accepted; both refuse MINIMAL.
+// each accepted. Hydrogen and Neon refuse MINIMAL; Helium, which adds it,
+// sends it as MINIMAL.
 func TestGoogleXHighModelsSendXHigh(t *testing.T) {
-	for _, id := range []string{"gemini-4-hydrogen", "gemini-4-neon"} {
-		t.Run(id, func(t *testing.T) {
+	for _, tc := range []struct {
+		id      string
+		minimal bool
+	}{
+		{"gemini-4-hydrogen", false},
+		{"gemini-4-neon", false},
+		{"gemini-helium", true},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
 			m := googleTestModel()
-			m.ID = id
+			m.ID = tc.id
 			req, err := convertToGoogleRequest(m, Request{}, StreamOptions{ThinkingLevel: ThinkingXHigh})
 			if err != nil || req.GenerationConfig.ThinkingConfig == nil || req.GenerationConfig.ThinkingConfig.ThinkingLevel != "XHIGH" {
 				t.Fatalf("thinking=%+v err=%v", req.GenerationConfig.ThinkingConfig, err)
 			}
-			if _, err := convertToGoogleRequest(m, Request{}, StreamOptions{ThinkingLevel: ThinkingMinimal}); err == nil {
+			req, err = convertToGoogleRequest(m, Request{}, StreamOptions{ThinkingLevel: ThinkingMinimal})
+			switch {
+			case !tc.minimal && err == nil:
 				t.Fatal("accepted minimal, which it refuses")
+			case tc.minimal && (err != nil || req.GenerationConfig.ThinkingConfig == nil || req.GenerationConfig.ThinkingConfig.ThinkingLevel != "MINIMAL"):
+				t.Fatalf("minimal: thinking=%+v err=%v", req.GenerationConfig.ThinkingConfig, err)
 			}
 		})
 	}
@@ -654,8 +668,8 @@ func TestGoogleXHighModelsSendXHigh(t *testing.T) {
 // Every Gemini 4 model streams at most 65,536 tokens a hop; a larger cap
 // is long decode, whose continuation protocol the adapter lacks. Each
 // runs at the output limit its Models API metadata reports: Carbon's
-// non-streaming hop, and Hydrogen's and Neon's 65,536, which is the
-// streaming hop itself and must pass.
+// non-streaming hop, and Hydrogen's, Neon's and Helium's 65,536, which
+// is the streaming hop itself and must pass.
 func TestGoogleGemini4RejectsUnsupportedContinuationBudget(t *testing.T) {
 	for _, tc := range []struct {
 		id       string
@@ -664,6 +678,7 @@ func TestGoogleGemini4RejectsUnsupportedContinuationBudget(t *testing.T) {
 		{"gemini-4-carbon", 32768},
 		{"gemini-4-hydrogen", 65536},
 		{"gemini-4-neon", 65536},
+		{"gemini-helium", 65536},
 	} {
 		t.Run(tc.id, func(t *testing.T) { testGemini4ContinuationBudget(t, tc.id, tc.metadata) })
 	}
@@ -671,10 +686,16 @@ func TestGoogleGemini4RejectsUnsupportedContinuationBudget(t *testing.T) {
 
 // Google's long-decode guide covers the Gemini 4 family as a whole, so
 // a Gemini 4 model declared without the hop would send caps that need
-// continuation and meet CONTINUATION only after a billed hop.
+// continuation and meet CONTINUATION only after a billed hop. The family
+// isn't its ids' prefix — Helium's, gemini-helium, names no generation —
+// so the test holds every declared id to the hop but the older
+// generations': a new id of any shape fails until it carries the hop or
+// is named here as older.
 func TestGoogleGemini4ModelsDeclareTheirHop(t *testing.T) {
+	older := []string{"gemini-3-", "gemini-3.", "gemini-robotics-"}
 	for id, m := range googleModels {
-		if strings.HasPrefix(id, "gemini-4-") && m.longDecodeHop != 65536 {
+		gemini4 := !slices.ContainsFunc(older, func(prefix string) bool { return strings.HasPrefix(id, prefix) })
+		if gemini4 && m.longDecodeHop != 65536 {
 			t.Errorf("%s declares long-decode hop %d, want 65536", id, m.longDecodeHop)
 		}
 	}
