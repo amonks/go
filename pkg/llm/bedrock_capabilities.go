@@ -15,7 +15,9 @@ type bedrockModel struct {
 // the Bedrock user guide, for Ergo
 // https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html,
 // whose sample takes reasoning_effort "low | medium | high | xhigh | max
-// ("none" returns 400)", whose input modality is text alone, and whose
+// ("none" returns 400)" — every one accepted, though "Amazon Ergo-1.0
+// always reasons at a fixed effort level" and they "don't change how much
+// the model reasons" — whose input modality is text alone, and whose
 // context window is 1M tokens (Bedrock's control plane publishes no
 // limits, so the card's prose is the source: ModelLimits). The
 // global profile is declared and the US one (us.amazon.ergo-1.0) is not:

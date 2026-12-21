@@ -303,18 +303,25 @@ func TestResponsesGPT5Families(t *testing.T) {
 	}
 }
 
-// Every GPT-6 model's Chat Completions endpoint takes function calls only
-// with reasoning off, and the adapter sends no reasoning setting there, so
-// the models that always reason take no tools on Chat Completions at all;
-// the ones that can stop reasoning keep them. The API says so in its
-// refusal (probed 2026-11-17 and 2026-12-12): "use /v1/responses or set
-// reasoning_effort to 'none'".
+// Every GPT-5.6 and GPT-6 model's Chat Completions endpoint takes function
+// calls only with reasoning off, and the adapter sends no reasoning
+// setting there, so each runs at its default: always reasoning, or medium
+// for the ones that can stop. None of them takes tools on Chat Completions.
+// The API says so in its refusal, which every one of them gave a call with
+// a tool and no reasoning_effort (probed 2026-12-21, GPT-5.5, 5.4, 5.4 mini
+// and 5.2 answering the same call): "Function tools with reasoning_effort
+// are not supported for gpt-6-sol in /v1/chat/completions. To use function
+// tools, use /v1/responses or set reasoning_effort to 'none'".
+// https://developers.openai.com/api/docs/models/gpt-6-sol
+// https://developers.openai.com/api/docs/models/gpt-6.1-terra
 // https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra#migration-quickstart
-func TestChatCompletionsToolsOnGPT6(t *testing.T) {
+func TestChatCompletionsToolsOnGPT56AndGPT6(t *testing.T) {
 	tools := Request{Tools: []Tool{{Name: "lookup", Parameters: struct{}{}}}}
 	for id, toolsOK := range map[string]bool{
+		"gpt-5.6": false, "gpt-5.6-sol": false, "gpt-5.6-terra": false, "gpt-5.6-luna": false,
+		"gpt-6-sol": false, "gpt-6-luna": false, "gpt-6.1-terra": false,
 		"gpt-6-astra": false, "gpt-6.1-sol": false, "gpt-6.2-astra": false, "gpt-6.2-sol": false, "gpt-6.2-sol-2026-11-17": false, "gpt-6.3-astra": false,
-		"gpt-6-sol": true, "gpt-6-luna": true, "gpt-6.1-terra": true, "some-compatible-model": true,
+		"gpt-5.5": true, "gpt-5.4": true, "gpt-5.4-mini": true, "gpt-5.2": true, "some-compatible-model": true,
 	} {
 		model := Model{ID: id, API: APIOpenAICompletions}
 		if got := model.SupportsToolChoice(); got != toolsOK {

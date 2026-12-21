@@ -14,14 +14,17 @@ var openAISnapshotSuffix = regexp.MustCompile(`-\d{4}-\d{2}-\d{2}$`)
 // can't be declared in one table and missing from another.
 type openAIModel struct {
 	efforts []string
-	// Every GPT-6 model's Chat Completions endpoint takes function calls
-	// only with reasoning off, and the Completions adapter sends no
-	// reasoning setting, so a GPT-6 model that always reasons takes no
-	// tools there. The GPT-6.2 guide says tool calling requires Responses
-	// (https://developers.openai.com/api/docs/guides/latest-model/gpt-6.2-astra#migration-quickstart),
-	// and the API refuses the rest, GPT-6.3 Astra's included: "Function
-	// tools with reasoning_effort are not supported ... use /v1/responses
-	// or set reasoning_effort to 'none'".
+	// Every GPT-5.6 and GPT-6 model's Chat Completions endpoint takes
+	// function calls only with reasoning off, and the Completions adapter
+	// sends no reasoning setting, so each runs at its default — always
+	// reasoning, or medium for the ones that can stop — and takes no tools
+	// there. GPT-6 Sol's and Luna's pages say so ("Chat Completions
+	// supports function calling only with reasoning_effort set to none"),
+	// GPT-6.1 Terra's and the GPT-6.2 guide that tool calling requires
+	// Responses, and the API refuses the rest, GPT-5.6's and GPT-6.3
+	// Astra's included: "Function tools with reasoning_effort are not
+	// supported ... use /v1/responses or set reasoning_effort to 'none'".
+	// GPT-5.5 defaults to medium too, but takes tools there.
 	completionsNoTools bool
 }
 
@@ -47,13 +50,13 @@ var openAIModels = map[string]openAIModel{
 	"gpt-5.4":       {efforts: openAINoneToXH},
 	"gpt-5.4-mini":  {efforts: openAINoneToXH},
 	"gpt-5.5":       {efforts: openAINoneToXH},
-	"gpt-5.6":       {efforts: openAINoneToMax},
-	"gpt-5.6-sol":   {efforts: openAINoneToMax},
-	"gpt-5.6-terra": {efforts: openAINoneToMax},
-	"gpt-5.6-luna":  {efforts: openAINoneToMax},
-	"gpt-6-sol":     {efforts: openAINoneToMax},
-	"gpt-6-luna":    {efforts: openAINoneToMax},
-	"gpt-6.1-terra": {efforts: openAINoneToMax},
+	"gpt-5.6":       {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-5.6-sol":   {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-5.6-terra": {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-5.6-luna":  {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-6-sol":     {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-6-luna":    {efforts: openAINoneToMax, completionsNoTools: true},
+	"gpt-6.1-terra": {efforts: openAINoneToMax, completionsNoTools: true},
 	"gpt-6-astra":   {efforts: openAILowToMax, completionsNoTools: true},
 	"gpt-6.1-sol":   {efforts: openAILowToMax, completionsNoTools: true},
 	"gpt-6.2-astra": {efforts: openAILowToMax, completionsNoTools: true},

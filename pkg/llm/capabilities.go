@@ -19,8 +19,8 @@ func (m Model) SupportsToolChoice() bool {
 		return len(responsesEfforts(m)) > 0
 	case APIOpenAICompletions:
 		// Chat Completions serves compatible endpoints whose models this
-		// package doesn't know, but no tools to a GPT-6 model that always
-		// reasons.
+		// package doesn't know, but no tools to a GPT-5.6 or GPT-6 model,
+		// which reasons by default.
 		family, _ := openAIFamily(m.ID)
 		return !family.completionsNoTools
 	case APIGoogleGenerateContent:

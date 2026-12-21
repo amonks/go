@@ -56,7 +56,11 @@ var zaiLowHighMax = []string{"low", "high", "max"}
 //     may be told not to think; 5.1, 5 and 4.7 think by default, and 4.6
 //     and the 4.5 models as they decide ("different from the default
 //     hybrid thinking in GLM-4.6", .../thinking-mode). Text alone; 200K
-//     windows, 4.5's 128K.
+//     windows, 4.5's 128K. The thinking page's "forced thinking" for
+//     4.7 is what thinking "enabled" does there, rather than deciding;
+//     "disabled" still stops it, as 4.7's page says, answering with no
+//     thinking and no reasoning tokens on both endpoints (probed
+//     2026-12-21).
 //
 // glm-5-turbo has a page but no price, so it stays out (llmproxy's
 // leftOut). A model leaves the table once Z.ai says it is leaving; its
