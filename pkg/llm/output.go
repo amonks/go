@@ -152,6 +152,12 @@ func validatedOutput(msg AssistantMessage, schema *Schema) (any, error) {
 	if msg.StopReason == StopReasonRefusal {
 		return nil, ErrRefused
 	}
+	if msg.StopReason == StopReasonError && msg.ErrorMessage != "" {
+		// An unrecognized stop keeps the provider's own reason, such as
+		// Claude 5.6's schema_enforcement_failed, which callers can
+		// resend and Logs can count apart.
+		return nil, fmt.Errorf("llm: structured output did not complete (%s)", msg.ErrorMessage)
+	}
 	if msg.StopReason != StopReasonEnd {
 		return nil, fmt.Errorf("llm: structured output did not complete (stop reason %q)", msg.StopReason)
 	}

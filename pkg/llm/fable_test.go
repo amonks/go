@@ -151,6 +151,8 @@ func TestBlockBindingDropsStaleThinking(t *testing.T) {
 		"claude-opus-5-5":   false,
 		"claude-sonnet-5-5": false,
 		"claude-haiku-5-5":  false,
+		"claude-opus-5-6":   true,
+		"claude-sonnet-5-6": true,
 	} {
 		t.Run(id, func(t *testing.T) {
 			var gotBeta string

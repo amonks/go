@@ -261,10 +261,11 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 		// not as an omitted parameter. (Sending no effort leaves the
 		// default, which is the only level Opus 5 accepts alongside
 		// disabled thinking.) Before 4.6, omitting thinking already meant
-		// off, so those take the omission. Fable, Mythos, and Opus 5.5
-		// think unconditionally and 400 on "disabled": they are sent
-		// adaptive thinking with summarized display (below). Sonnet 5.5
-		// uses between_tools for no up-front thinking.
+		// off, so those take the omission. Fable, Mythos, Opus 5.5 and
+		// both 5.6 models think unconditionally and 400 on "disabled":
+		// they are sent adaptive thinking with summarized display
+		// (below). Sonnet 5.5 uses between_tools for no up-front
+		// thinking, which Sonnet 5.6 refuses too.
 		if modelUsesBetweenTools(model.ID) {
 			anthropicReq.Thinking = &anthropicThinking{Type: "between_tools"}
 		} else if modelUsesAdaptiveThinking(model.ID) && !modelAlwaysThinks(model.ID) {
@@ -297,7 +298,7 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 		}
 	}
 
-	// Claude 5.5 and the Fable line omit thinking text by default,
+	// Claude 5.5, 5.6 and the Fable line omit thinking text by default,
 	// including progress between tool calls. Ask for summaries so
 	// streaming agent UIs keep showing it. between_tools already returns
 	// progress and accepts no display field.
@@ -443,6 +444,8 @@ func modelUsesAdaptiveThinking(modelID string) bool {
 // turned off: an explicit {type: "disabled"} is a 400, so a request that
 // wants no thinking still gets it (omitted, or adaptive with display).
 var alwaysThinkingModelPrefixes = []string{
+	"claude-opus-5-6",
+	"claude-sonnet-5-6",
 	"claude-opus-5-5",
 	"claude-fable-5",
 	"claude-mythos-5",
@@ -473,11 +476,20 @@ func modelIsFable(id string) bool {
 	return strings.HasPrefix(id, "claude-fable-5") || strings.HasPrefix(id, "claude-mythos-5")
 }
 
+// Claude 5.6 keeps Opus 5.5's request shape on both models — Sonnet 5.6
+// gives up Sonnet 5.5's between_tools — and checks every account's
+// replayed thinking:
+// https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+// https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
+func modelIsClaude56(id string) bool {
+	return strings.HasPrefix(id, "claude-opus-5-6") || strings.HasPrefix(id, "claude-sonnet-5-6")
+}
+
 // modelSummarizesThinking reports the families whose requests ask for
 // summarized thinking display, since their progress between tool calls
 // arrives as thinking blocks that are otherwise empty.
 func modelSummarizesThinking(id string) bool {
-	return modelIsClaude55(id) || modelIsFable(id)
+	return modelIsClaude55(id) || modelIsClaude56(id) || modelIsFable(id)
 }
 
 // modelBindsEveryAccount reports the models that run the history-editing
@@ -485,8 +497,9 @@ func modelSummarizesThinking(id string) bool {
 // after 2026-08-31, and on older ones an explicit block_binding would
 // switch the check on, so they are left unset.
 // https://platform.claude.com/docs/en/models/fable-5-2/migration-guide
+// https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
 func modelBindsEveryAccount(id string) bool {
-	for _, prefix := range []string{"claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1"} {
+	for _, prefix := range []string{"claude-fable-5-2", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6", "claude-sonnet-5-6"} {
 		if strings.HasPrefix(id, prefix) {
 			return true
 		}
@@ -914,7 +927,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			status := anthropicErrorStatus(errType)
 			err := &retryableError{
 				err:        fmt.Errorf("anthropic stream error (%s): %s", errType, message),
-				retryable:  isRetryable(status) || status == 529,
+				retryable:  isRetryable(status),
 				statusCode: status,
 			}
 			failStream(model, &partial, events, errCh, err)

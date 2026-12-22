@@ -3,7 +3,11 @@ package llm
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,6 +28,7 @@ func TestIsRetryable(t *testing.T) {
 		{http.StatusBadGateway, true},          // 502
 		{http.StatusServiceUnavailable, true},  // 503
 		{http.StatusGatewayTimeout, true},      // 504
+		{529, true},                            // Anthropic's overloaded
 	}
 
 	for _, tt := range tests {
@@ -252,5 +257,40 @@ func TestStreamWithRetry_NonRetryableError(t *testing.T) {
 	}
 	if re.retryable {
 		t.Error("unsupported API error marked retryable, want non-retryable")
+	}
+}
+
+// Anthropic answers 529 when it is overloaded — before a stream opens
+// as well as inside one, and for the later models also while it
+// compiles an output schema — and the next attempt can succeed.
+// https://platform.claude.com/docs/en/build-with-claude/structured-outputs/later-models#schema-compilation
+func TestStreamWithRetry_RetriesAnOverloadedAnthropic(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			w.WriteHeader(529)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, strings.Join([]string{
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}`,
+			`data: {"type":"content_block_stop","index":0}`,
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}`,
+			`data: {"type":"message_stop"}`, ""}, "\n\n"))
+	}))
+	defer srv.Close()
+	model := Model{ID: "claude-opus-5-6", API: APIAnthropicMessages, BaseURL: srv.URL, MaxTokens: 1024}
+	h, err := StreamWithRetry(context.Background(), model, Request{}, StreamOptions{}, RetryConfig{MaxRetries: 1, InitialWait: time.Millisecond, MaxWait: time.Millisecond, Multiplier: 1})
+	if err != nil {
+		t.Fatalf("after %d attempts: %v", attempts.Load(), err)
+	}
+	msg, err := h.Wait()
+	if err != nil || msg.StopReason != StopReasonEnd {
+		t.Fatalf("stop = %q, err = %v", msg.StopReason, err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Errorf("attempts = %d, want 2", got)
 	}
 }

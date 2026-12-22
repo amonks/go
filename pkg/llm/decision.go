@@ -230,7 +230,7 @@ func Decide(ctx context.Context, model Model, req DecisionRequest) (DecisionResp
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return DecisionResponse{}, &retryableError{err: fmt.Errorf("typesafe: HTTP %d", res.StatusCode), retryable: isRetryable(res.StatusCode) || res.StatusCode == 529, statusCode: res.StatusCode, retryAfter: decisionRetryAfter(res.Header.Get("Retry-After"))}
+		return DecisionResponse{}, &retryableError{err: fmt.Errorf("typesafe: HTTP %d", res.StatusCode), retryable: isRetryable(res.StatusCode), statusCode: res.StatusCode, retryAfter: decisionRetryAfter(res.Header.Get("Retry-After"))}
 	}
 	var result DecisionResponse
 	// A missing usage object must not silently turn a billable call into zero.

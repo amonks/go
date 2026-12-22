@@ -34,7 +34,8 @@ func isRetryable(statusCode int) bool {
 		http.StatusInternalServerError, // 500
 		http.StatusBadGateway,          // 502
 		http.StatusServiceUnavailable,  // 503
-		http.StatusGatewayTimeout:      // 504
+		http.StatusGatewayTimeout,      // 504
+		529:                            // overloaded: Anthropic's (before a stream opens, inside one, or compiling an output schema) and TypeSafe's
 		return true
 	default:
 		return false
