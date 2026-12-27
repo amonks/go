@@ -95,6 +95,49 @@ func (b *Builder) String() string {
 // column is cut to it with a one-column ellipsis ("…"), by the measure
 // the column was sized by, so a cut cell never runs past its column.
 func Format(headers []string, rows [][]string) string {
+	return format(headers, rows, viewportWidth())
+}
+
+// FormatOpen is Format with the last column left open: printed whole
+// however narrow the terminal, which wraps a line too long for it. It is
+// for a column somebody copies out of the table, a link above all, where a
+// cut cell is no use. The columns before it are as wide as their widest
+// cells.
+func FormatOpen(headers []string, rows [][]string) string {
+	var table [][]string
+	if len(headers) > 0 {
+		table = append(table, headers)
+	}
+	table = append(table, rows...)
+	columns := 0
+	for _, row := range table {
+		columns = max(columns, len(row))
+	}
+	if columns < 2 {
+		return format(headers, rows, 0)
+	}
+	lead := make([][]string, len(table))
+	for i, row := range table {
+		lead[i] = row[:min(len(row), columns-1)]
+	}
+	var b strings.Builder
+	for i, line := range strings.SplitAfter(format(nil, lead, 0), "\n") {
+		if i == len(table) {
+			break
+		}
+		b.WriteString(strings.TrimSuffix(line, "\n"))
+		if len(table[i]) == columns {
+			b.WriteString(strings.Repeat(" ", columnPadding))
+			b.WriteString(normalizeCell(table[i][columns-1]))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// format lays a table out for a terminal of width columns, or at its cells'
+// own widths when width is 0.
+func format(headers []string, rows [][]string, width int) string {
 	var table [][]string
 	if len(headers) > 0 {
 		table = append(table, headers)
@@ -126,7 +169,6 @@ func Format(headers []string, rows [][]string) string {
 		padding[j] = columnPadding
 		widths[j] += columnPadding
 	}
-	width := viewportWidth()
 	if width > 0 {
 		fit(widths, medians(cells), width)
 	}

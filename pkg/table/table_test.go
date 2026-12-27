@@ -272,6 +272,23 @@ func TestFormatUsesViewportWidth(t *testing.T) {
 	}
 }
 
+// An open last column is printed whole at any width, unpadded, after
+// columns as wide as their cells; a row that has none ends at its own.
+func TestFormatOpenKeepsItsLastColumn(t *testing.T) {
+	width := 0
+	defer OverrideViewportWidth(func() int { return width })()
+	const link = "https://example.com/notes/2026/a-title-longer-than-its-column.md"
+	want := "BY   PATH\nann  " + link + "\nbo   a b\nsam\n"
+	for _, width = range []int{0, 5, 20, 200} {
+		if got := FormatOpen([]string{"BY", "PATH"}, [][]string{{"ann", link}, {"bo", "a\nb"}, {"sam"}}); got != want {
+			t.Errorf("at width %d:\n%q\nwant\n%q", width, got, want)
+		}
+	}
+	if got := FormatOpen(nil, [][]string{{link}}); got != link+"\n" {
+		t.Errorf("one column: %q", got)
+	}
+}
+
 func TestFormatDoesNotWrapRows(t *testing.T) {
 	t.Cleanup(OverrideViewportWidth(func() int { return 10 }))
 
