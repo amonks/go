@@ -682,6 +682,8 @@ func processGoogleStream(ctx context.Context, body io.ReadCloser, model Model, e
 	// SSE data may span lines, and the last event may end at EOF without a
 	// trailing blank line. Parse complete events, never mistake EOF for success.
 	scanner := bufio.NewScanner(body)
+	// A line carries a piece of the answer, or a function call whole, whose
+	// arguments are no longer than an answer: a few hundred KB.
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
 	var data []string
 	flush := func() error {

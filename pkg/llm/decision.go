@@ -103,8 +103,11 @@ func (r DecisionRequest) normalized() (DecisionRequest, error) {
 				continue
 			}
 			criteria, ok := q.Criteria.(map[string]any)
-			if !ok || (q.Type == DecisionChoice && (len(criteria) == 0 || len(criteria) > 255)) {
-				return r, fmt.Errorf("question %q: invalid criteria map", id)
+			if !ok {
+				return r, fmt.Errorf("question %q: criteria must be a map", id)
+			}
+			if q.Type == DecisionChoice && (len(criteria) == 0 || len(criteria) > 255) {
+				return r, fmt.Errorf("question %q: choice requires 1–255 criteria, not %d", id, len(criteria))
 			}
 			for key, value := range criteria {
 				if q.Type == DecisionNoul && key != "true" && key != "false" {
@@ -242,6 +245,8 @@ func Decide(ctx context.Context, model Model, req DecisionRequest) (DecisionResp
 			Output *int `json:"output_tokens"`
 		} `json:"usage"`
 	}
+	// An answer is a number, or a number for each of a choice's names, so
+	// no real one is near this.
 	decoder := jsontext.NewDecoder(io.LimitReader(res.Body, 8<<20))
 	if err = json.UnmarshalDecode(decoder, &wire); err != nil {
 		return permanent(fmt.Errorf("invalid typesafe response JSON"))

@@ -79,6 +79,7 @@ func ModelLimits(ctx context.Context, model Model) (Limits, error) {
 	if resp.StatusCode != http.StatusOK {
 		return Limits{}, fmt.Errorf("model limits: anthropic API error (status %d): %s", resp.StatusCode, readErrorBody(resp.Body))
 	}
+	// One model's entry, which is a line of JSON.
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return Limits{}, fmt.Errorf("model limits: %w", err)
