@@ -55,10 +55,10 @@ var anthropicModels = []string{
 }
 
 // DeclaredModels lists, sorted, the model families the package declares
-// for api: on the APIs it streams, the ids SupportsStructuredOutput
-// accepts, without the dated snapshots it also accepts; on Z.ai's, which
-// it only declares, the models whose pages document a chat model with
-// tools (zaiModels). Provider listings name models this package cannot
+// for api: the ids SupportsStructuredOutput accepts, without the dated
+// snapshots it also accepts; on Z.ai's, which documents no structured
+// output, the models whose pages document a chat model with tools
+// (zaiModels). Provider listings name models this package cannot
 // drive, so a host that offers "any declared model" — and has to price,
 // or otherwise serve, each one — walks this rather than the provider's
 // list.

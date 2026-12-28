@@ -2,6 +2,11 @@ package llm
 
 import (
 	"context"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -86,11 +91,100 @@ func TestZaiDeclarations(t *testing.T) {
 	}
 }
 
-// No adapter streams Z.ai's API: a Model on it is a declaration, and a
-// call refuses it before anything is sent.
-func TestZaiIsNotStreamed(t *testing.T) {
-	_, err := Stream(context.Background(), Model{ID: "glm-5.4", API: APIZaiMessages, BaseURL: "http://127.0.0.1:1", APIKey: "k"}, Request{}, StreamOptions{})
-	if err == nil || !strings.Contains(err.Error(), "unsupported API") {
-		t.Errorf("Stream = %v, want the unsupported API refused", err)
+// GLM streams over the Messages wire: Z.ai's endpoint and key, thinking as
+// Z.ai names it, and the usage its final delta states, its start counting
+// nothing.
+func TestZaiStreams(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.Header.Get("x-api-key") != "k" {
+			t.Errorf("%s with key %q", r.URL.Path, r.Header.Get("x-api-key"))
+		}
+		body = nil
+		_ = json.UnmarshalRead(r.Body, &body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0}}}`+"\n\n"+
+			`data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`+"\n\n"+
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hm"}}`+"\n\n"+
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}`+"\n\n"+
+			`data: {"type":"content_block_stop","index":0}`+"\n\n"+
+			`data: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`+"\n\n"+
+			`data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"hi"}}`+"\n\n"+
+			`data: {"type":"content_block_stop","index":1}`+"\n\n"+
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":5}}`+"\n\n"+
+			`data: {"type":"message_stop"}`+"\n\n")
+	}))
+	defer srv.Close()
+	ask := Request{Messages: []Message{UserMessage{Role: "user", Content: []ContentBlock{TextContent{Type: "text", Text: "hello"}}}}}
+	for _, tc := range []struct {
+		id               string
+		level            ThinkingLevel
+		thinking, effort any
+		max              float64
+	}{
+		{"glm-5.4", "", nil, nil, 128_000},
+		{"glm-5.4", ThinkingMax, "adaptive", "max", 128_000},
+		// minimal is Z.ai's own name, not the low that Claude takes for it:
+		// GLM-5.2 serves its low as high.
+		{"glm-5.2", ThinkingMinimal, "adaptive", "minimal", 128_000},
+		{"glm-4.5", ThinkingOff, "disabled", nil, 96_000},
+	} {
+		model := Model{ID: tc.id, API: APIZaiMessages, Provider: "zai", BaseURL: srv.URL, APIKey: "k"}
+		lim, err := ModelLimits(context.Background(), model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model.MaxTokens = lim.MaxTokens
+		handle, err := Stream(context.Background(), model, ask, StreamOptions{MaxOutput: true, ThinkingLevel: tc.level})
+		if err != nil {
+			t.Fatalf("%s at %q: %v", tc.id, tc.level, err)
+		}
+		msg, err := handle.Wait()
+		if err != nil {
+			t.Fatalf("%s at %q: %v", tc.id, tc.level, err)
+		}
+		var thinking, effort any
+		if m, ok := body["thinking"].(map[string]any); ok {
+			thinking = m["type"]
+		}
+		if m, ok := body["output_config"].(map[string]any); ok {
+			effort = m["effort"]
+		}
+		if thinking != tc.thinking || effort != tc.effort || body["max_tokens"] != tc.max || body["model"] != tc.id {
+			t.Errorf("%s at %q sent %v", tc.id, tc.level, body)
+		}
+		if msg.Usage.Input != 7 || msg.Usage.CacheRead != 3 || msg.Usage.Output != 5 {
+			t.Errorf("usage = %+v", msg.Usage)
+		}
+		// Its signed thinking replays to the model that thought it.
+		replay := convertContentBlocksToAnthropic(model, msg.Content)
+		if len(replay) != 2 || replay[0].Signature != "sig" || replay[1].Text != "hi" {
+			t.Errorf("replayed as %+v", replay)
+		}
+	}
+}
+
+// What Z.ai's pages rule out is refused before anything is sent.
+func TestZaiRefusals(t *testing.T) {
+	image := []Message{UserMessage{Role: "user", Content: []ContentBlock{ImageContent{Type: "image", Data: "AA==", MimeType: "image/png"}}}}
+	for name, tc := range map[string]struct {
+		id   string
+		req  Request
+		opts StreamOptions
+		want string
+	}{
+		"thinking off where it always thinks": {"glm-5.4", Request{}, StreamOptions{ThinkingLevel: ThinkingOff}, `thinking level "off"`},
+		"an effort it doesn't have":           {"glm-5.4", Request{}, StreamOptions{ThinkingLevel: ThinkingMedium}, `thinking level "medium"`},
+		"an image to a text model":            {"glm-5.3", Request{Messages: image}, StreamOptions{}, "text alone"},
+		"a forced tool":                       {"glm-5.4", Request{ToolChoice: "x"}, StreamOptions{}, "forced tool"},
+		"structured output":                   {"glm-5.4", Request{OutputSchema: &Schema{Type: "object"}}, StreamOptions{}, "structured-output"},
+	} {
+		model := Model{ID: tc.id, API: APIZaiMessages, BaseURL: "http://127.0.0.1:1", APIKey: "k", MaxTokens: 128_000}
+		if _, err := Stream(context.Background(), model, tc.req, tc.opts); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want a refusal saying %q", name, err, tc.want)
+		}
+	}
+	if _, err := ModelLimits(context.Background(), Model{ID: "glm-9", API: APIZaiMessages}); !errors.Is(err, ErrModelNotFound) {
+		t.Errorf("an undeclared model's limits: %v", err)
 	}
 }

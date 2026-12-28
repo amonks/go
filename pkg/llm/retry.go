@@ -51,8 +51,9 @@ func isRetryable(statusCode int) bool {
 // succeed until the request or the account changes: providers answer some
 // account conditions 400 too (a spend limit, a retention setting), so a
 // caller decides how long to keep trying. Rate limits and outages pass,
-// and 401, 403 and 404 are never about the request itself, so none of
-// those count; nor does an answer that was cut short or failed its
+// 401 and 403 are never about the request itself, and a 404 is about the
+// model, which is the request's fault only where its caller named one
+// (NotFound), so none of those count; nor does an answer that was cut short or failed its
 // schema, which is the provider's to fix.
 func Rejected(err error) bool {
 	if errors.Is(err, ErrRefused) {
@@ -68,6 +69,14 @@ func Rejected(err error) bool {
 	default:
 		return false
 	}
+}
+
+// NotFound reports whether the provider answered 404: it has no such model.
+// Where an operator chose the model that is theirs to fix, and where the
+// request's caller named it, the caller's; only the host knows which.
+func NotFound(err error) bool {
+	var re *retryableError
+	return errors.As(err, &re) && re.statusCode == http.StatusNotFound
 }
 
 // retryableError wraps an error with a flag indicating if it's retryable.

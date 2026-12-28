@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json/v2"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -630,5 +631,19 @@ func TestAnthropicRefusesLevelsItDoesNotTake(t *testing.T) {
 		} else if req.OutputConfig == nil || req.OutputConfig.Effort != tc.effort {
 			t.Errorf("%s at %s: sent %+v, want effort %s", tc.id, tc.level, req.OutputConfig, tc.effort)
 		}
+	}
+}
+
+// Anthropic's final delta restates the prompt's counts beside the output. Its
+// start has counted them already, and those stand.
+func TestProcessAnthropicStream_StartsUsageStands(t *testing.T) {
+	body := io.NopCloser(strings.NewReader(
+		`data: {"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":4,"output_tokens":1}}}` + "\n\n" +
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":99,"output_tokens":7}}` + "\n\n" +
+			`data: {"type":"message_stop"}` + "\n\n"))
+	events, done, errCh := make(chan StreamEvent, 10), make(chan AssistantMessage, 1), make(chan error, 1)
+	processAnthropicStream(t.Context(), body, Model{ID: "claude-opus-5-6", API: APIAnthropicMessages}, events, done, errCh)
+	if u := (<-done).Usage; u.Input != 10 || u.CacheRead != 4 || u.Output != 7 {
+		t.Errorf("usage = %+v", u)
 	}
 }

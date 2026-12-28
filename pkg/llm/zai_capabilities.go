@@ -1,12 +1,15 @@
 package llm
 
-import "slices"
+import (
+	"fmt"
+	"slices"
+)
 
 // zaiModel is one model declared on Z.ai's Anthropic-compatible
 // Messages API: the reasoning efforts its model page documents and the
 // ones it says are served as another, whether its thinking can be
-// turned off, whether it reads images, and its context window in
-// tokens.
+// turned off, whether it reads images, and its context window and
+// output ceiling in tokens.
 type zaiModel struct {
 	// efforts are the reasoning levels the page documents, low to high,
 	// as Z.ai names them (its reasoning_effort, which the Anthropic
@@ -22,6 +25,9 @@ type zaiModel struct {
 	off    bool
 	images bool
 	window int
+	// output is the page's "Maximum Output Tokens", its K read as a
+	// thousand: the smaller reading is a ceiling under either.
+	output int
 }
 
 // zaiLowHighMax are the efforts of the models that always think: "only
@@ -61,27 +67,29 @@ var zaiLowHighMax = []string{"low", "high", "max"}
 //     "disabled" still stops it, as 4.7's page says, answering with no
 //     thinking and no reasoning tokens on both endpoints (probed
 //     2026-12-21).
+//   - Each page's "Maximum Output Tokens" is 128K, but the 4.5 page's,
+//     which is 96K.
 //
 // glm-5-turbo has a page but no price, so it stays out (llmproxy's
 // leftOut). A model leaves the table once Z.ai says it is leaving; its
 // list carries no lifecycle, so the source is its docs.
 var zaiModels = map[string]zaiModel{
-	"glm-5.4":              {efforts: zaiLowHighMax, images: true, window: 1_000_000},
-	"glm-5.3":              {efforts: zaiLowHighMax, window: 1_000_000},
-	"glm-5.3-flash":        {efforts: zaiLowHighMax, images: true, window: 1_000_000},
-	"glm-5.3-flashx":       {efforts: zaiLowHighMax, images: true, window: 1_000_000},
-	"glm-5.3-flashx-legal": {efforts: zaiLowHighMax, images: true, window: 1_000_000},
+	"glm-5.4":              {efforts: zaiLowHighMax, images: true, window: 1_000_000, output: 128_000},
+	"glm-5.3":              {efforts: zaiLowHighMax, window: 1_000_000, output: 128_000},
+	"glm-5.3-flash":        {efforts: zaiLowHighMax, images: true, window: 1_000_000, output: 128_000},
+	"glm-5.3-flashx":       {efforts: zaiLowHighMax, images: true, window: 1_000_000, output: 128_000},
+	"glm-5.3-flashx-legal": {efforts: zaiLowHighMax, images: true, window: 1_000_000, output: 128_000},
 	"glm-5.2": {
 		efforts:  []string{"minimal", "low", "medium", "high", "xhigh", "max"},
 		servedAs: map[ThinkingLevel]ThinkingLevel{ThinkingMinimal: ThinkingOff, ThinkingLow: ThinkingHigh, ThinkingMedium: ThinkingHigh, ThinkingXHigh: ThinkingMax},
-		off:      true, window: 1_000_000,
+		off:      true, window: 1_000_000, output: 128_000,
 	},
-	"glm-5.1":     {off: true, window: 200_000},
-	"glm-5":       {off: true, window: 200_000},
-	"glm-4.7":     {off: true, window: 200_000},
-	"glm-4.6":     {off: true, window: 200_000},
-	"glm-4.5":     {off: true, window: 128_000},
-	"glm-4.5-air": {off: true, window: 128_000},
+	"glm-5.1":     {off: true, window: 200_000, output: 128_000},
+	"glm-5":       {off: true, window: 200_000, output: 128_000},
+	"glm-4.7":     {off: true, window: 200_000, output: 128_000},
+	"glm-4.6":     {off: true, window: 200_000, output: 128_000},
+	"glm-4.5":     {off: true, window: 128_000, output: 96_000},
+	"glm-4.5-air": {off: true, window: 128_000, output: 96_000},
 }
 
 // zaiThinking reports whether a declared Z.ai model documents level:
@@ -96,6 +104,22 @@ func zaiThinking(id string, level ThinkingLevel) bool {
 		return m.off
 	}
 	return slices.Contains(m.efforts, string(level))
+}
+
+// zaiThinkingRequest is how the Messages endpoint is asked for level:
+// disabled, or adaptive at Z.ai's own name for the effort, which it takes
+// as Claude Code sends it. An empty level sends neither, leaving the
+// model's default.
+func zaiThinkingRequest(model Model, level ThinkingLevel) (*anthropicThinking, *anthropicOutputConfig, error) {
+	switch {
+	case level == "":
+		return nil, nil, nil
+	case !zaiThinking(model.ID, level):
+		return nil, nil, fmt.Errorf("z.ai model %s does not support thinking level %q", model.ID, level)
+	case level == ThinkingOff:
+		return &anthropicThinking{Type: "disabled"}, nil, nil
+	}
+	return &anthropicThinking{Type: "adaptive"}, &anthropicOutputConfig{Effort: string(level)}, nil
 }
 
 // zaiServedAs is the level a declared Z.ai model serves level at.

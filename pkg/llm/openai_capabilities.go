@@ -136,11 +136,15 @@ func responsesSupportsTemperature(m Model, effort string) bool {
 	return effort == "none" && slices.Contains(responsesEfforts(m), "none")
 }
 
+// AllThinkingLevels are the levels there are, least to most. No model takes
+// every one.
+var AllThinkingLevels = []ThinkingLevel{ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax}
+
 // ThinkingLevels lists the settings the adapter can honor, including the
 // empty setting that leaves the provider's default in charge.
 func (m Model) ThinkingLevels() []ThinkingLevel {
 	levels := []ThinkingLevel{""}
-	for _, level := range []ThinkingLevel{ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh, ThinkingXHigh, ThinkingMax} {
+	for _, level := range AllThinkingLevels {
 		if m.SupportsThinkingLevel(level) {
 			levels = append(levels, level)
 		}

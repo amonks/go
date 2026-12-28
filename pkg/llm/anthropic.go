@@ -2,6 +2,7 @@ package llm
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -187,9 +188,9 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 		return nil, err
 	}
 
-	baseURL := model.BaseURL
-	if baseURL == "" {
-		baseURL = "https://api.anthropic.com"
+	baseURL := cmp.Or(model.BaseURL, "https://api.anthropic.com")
+	if model.API == APIZaiMessages {
+		baseURL = cmp.Or(model.BaseURL, "https://api.z.ai/api/anthropic")
 	}
 
 	headers := map[string]string{
@@ -213,9 +214,17 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 		url:         baseURL + "/v1/messages",
 		payload:     anthropicReq,
 		headers:     headers,
-		errorPrefix: "anthropic API error",
+		errorPrefix: messagesVendor(model.API) + " API error",
 		process:     processAnthropicStream,
 	})
+}
+
+// messagesVendor names who answers the Messages wire, for an error.
+func messagesVendor(api API) string {
+	if api == APIZaiMessages {
+		return "z.ai"
+	}
+	return "anthropic"
 }
 
 func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (anthropicRequest, error) {
@@ -229,6 +238,9 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	if len(req.System) == 0 {
 		anthropicReq.System = nil
 	}
+	if model.ReadsTextAlone() && requestHasImages(req) {
+		return anthropicRequest{}, fmt.Errorf("llm: %s reads text alone; the request carries an image", model.ID)
+	}
 
 	// max_tokens is required here, and the package invents no value
 	// for it: the caller names one, or the model's ceiling stands in.
@@ -237,7 +249,7 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 		return anthropicRequest{}, err
 	}
 	if limit == 0 {
-		return anthropicRequest{}, fmt.Errorf("anthropic requires max_tokens: %s has no known output ceiling and the call set none", model.ID)
+		return anthropicRequest{}, fmt.Errorf("the Messages API requires max_tokens: %s has no known output ceiling and the call set none", model.ID)
 	}
 	anthropicReq.MaxTokens = limit
 
@@ -254,6 +266,10 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// {type: "adaptive"} with an output_config effort level instead, and
 	// also restrict sampling parameters like temperature.
 	switch {
+	case model.API == APIZaiMessages:
+		if anthropicReq.Thinking, anthropicReq.OutputConfig, err = zaiThinkingRequest(model, opts.ThinkingLevel); err != nil {
+			return anthropicRequest{}, err
+		}
 	case opts.ThinkingLevel == ThinkingOff:
 		// On the adaptive families thinking is on unless the request says
 		// otherwise, and its tokens come out of max_tokens — so a caller
@@ -339,7 +355,7 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// the pair, suppressing its thinking in the forced-tool response.
 	if req.ToolChoice != "" {
 		switch {
-		case modelRejectsForcedTools(model.ID):
+		case model.API == APIZaiMessages || modelRejectsForcedTools(model.ID):
 			return anthropicRequest{}, fmt.Errorf("llm: %s cannot take a forced tool (%s)", model.ID, req.ToolChoice)
 		case !modelIsHaiku55(model.ID) && opts.ThinkingLevel != ThinkingOff && (opts.ThinkingLevel != "" || modelUsesAdaptiveThinking(model.ID)):
 			return anthropicRequest{}, fmt.Errorf("llm: a forced tool (%s) needs ThinkingOff: the API refuses tool_choice beside extended thinking", req.ToolChoice)
@@ -650,7 +666,7 @@ func convertContentBlocksToAnthropic(model Model, blocks []ContentBlock) []anthr
 			// OpaqueContent, preserved through the proxy and agent store.
 			continue
 		case OpaqueContent:
-			if b.API == APIAnthropicMessages && b.Model == model.ID && b.Provider == model.Provider && b.BaseURL == model.BaseURL {
+			if b.API == model.API && b.Model == model.ID && b.Provider == model.Provider && b.BaseURL == model.BaseURL {
 				var item anthropicContent
 				if json.Unmarshal(b.Data, &item, Passthrough) == nil && ((item.Type == "thinking" && item.Thinking != nil && item.Signature != "") || (item.Type == "redacted_thinking" && item.Data != "")) {
 					result = append(result, item)
@@ -880,7 +896,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			if block, ok := thinkingBlocks[event.Index]; ok {
 				if block.Signature != "" || block.Data != "" {
 					data, _ := json.Marshal(block, json.Deterministic(true), Passthrough)
-					partial.Content = append(partial.Content, OpaqueContent{Type: "opaque", API: APIAnthropicMessages, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: data})
+					partial.Content = append(partial.Content, OpaqueContent{Type: "opaque", API: model.API, Provider: model.Provider, Model: model.ID, BaseURL: model.BaseURL, Data: data})
 				}
 				delete(thinkingBlocks, event.Index)
 			}
@@ -910,11 +926,17 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			if event.Delta != nil && event.Delta.StopReason != "" {
 				partial.StopReason = mapAnthropicStopReason(event.Delta.StopReason)
 				if partial.StopReason == StopReasonError {
-					partial.ErrorMessage = fmt.Sprintf("anthropic stop reason %q", event.Delta.StopReason)
+					partial.ErrorMessage = fmt.Sprintf("%s stop reason %q", messagesVendor(model.API), event.Delta.StopReason)
 				}
 			}
-			if event.Usage != nil {
-				partial.Usage.Output = event.Usage.OutputTokens
+			if u := event.Usage; u != nil {
+				partial.Usage.Output = u.OutputTokens
+				// Z.ai's start counts no prompt, a placeholder, and its
+				// delta states the whole usage. Anthropic's start has
+				// already counted it: no call's prompt is empty.
+				if partial.Usage.Input+partial.Usage.CacheRead+partial.Usage.CacheWrite == 0 {
+					partial.Usage.Input, partial.Usage.CacheRead, partial.Usage.CacheWrite = u.InputTokens, u.CacheReadInputTokens, u.CacheCreationInputTokens
+				}
 			}
 
 		case "error":
@@ -926,7 +948,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			}
 			status := anthropicErrorStatus(errType)
 			err := &retryableError{
-				err:        fmt.Errorf("anthropic stream error (%s): %s", errType, message),
+				err:        fmt.Errorf("%s stream error (%s): %s", messagesVendor(model.API), errType, message),
 				retryable:  isRetryable(status),
 				statusCode: status,
 			}
@@ -945,7 +967,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 
 	// A disconnected stream is not a completed answer, even if its final
 	// text delta happens to be valid JSON.
-	failStream(model, &partial, events, errCh, fmt.Errorf("anthropic stream ended before message_stop"))
+	failStream(model, &partial, events, errCh, fmt.Errorf("%s stream ended before message_stop", messagesVendor(model.API)))
 }
 
 func mapAnthropicStopReason(reason string) StopReason {
