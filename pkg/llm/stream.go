@@ -189,7 +189,7 @@ func Stream(ctx context.Context, model Model, req Request, opts StreamOptions) (
 		err    error
 	)
 	switch model.API {
-	case APIAnthropicMessages, APIZaiMessages:
+	case APIAnthropicMessages, APIZaiMessages, APIOpenRouterMessages:
 		handle, err = streamAnthropic(ctx, model, req, opts)
 	case APIOpenAICompletions:
 		handle, err = streamOpenAICompletions(ctx, model, req, opts)

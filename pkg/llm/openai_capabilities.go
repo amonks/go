@@ -107,7 +107,7 @@ func responsesReasoningEffort(m Model, level ThinkingLevel) (string, error) {
 
 // SupportsThinkingLevel reports whether an adapter can honor the requested
 // setting. An empty level always leaves the provider's default in charge.
-// Unknown OpenAI, Bedrock and Z.ai model names cannot promise explicit
+// Unknown OpenAI, Bedrock, Z.ai and OpenRouter model names cannot promise explicit
 // reasoning settings.
 // Manual Anthropic budgets must fit MaxTokens when that ceiling is known.
 func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
@@ -121,8 +121,9 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	case APIOpenAIResponses, APIBedrockResponses:
 		_, err := responsesReasoningEffort(m, level)
 		return err == nil
-	case APIZaiMessages:
-		return zaiThinking(m.ID, level)
+	case APIZaiMessages, APIOpenRouterMessages:
+		c, _ := m.compatible()
+		return c.takes(level)
 	case APIAnthropicMessages:
 		return anthropicTakesLevel(m, level)
 	default:
@@ -159,8 +160,9 @@ func (m Model) ThinkingLevels() []ThinkingLevel {
 // so a validator takes every level; a choice of levels offers those
 // served as themselves, since the others are the same choice twice.
 func (m Model) ThinkingLevelServedAs(level ThinkingLevel) ThinkingLevel {
-	if m.API == APIZaiMessages {
-		return zaiServedAs(m.ID, level)
+	c, _ := m.compatible()
+	if as, ok := c.servedAs[level]; ok {
+		return as
 	}
 	return level
 }

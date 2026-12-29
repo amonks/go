@@ -30,6 +30,10 @@ const (
 	// Messages wire, carrying Z.ai's GLM models, under their own
 	// declarations.
 	APIZaiMessages API = "zai-messages"
+	// APIOpenRouterMessages is OpenRouter's Anthropic-compatible Messages
+	// API: the Messages wire, carrying other makers' models on the hosts
+	// their declarations name (RouteFor).
+	APIOpenRouterMessages API = "openrouter-messages"
 	// APIGoogleGenerateContent is the Gemini Developer API.
 	APIGoogleGenerateContent API = "google-generate-content"
 )

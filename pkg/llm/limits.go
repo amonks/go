@@ -45,15 +45,15 @@ type Limits struct {
 // for them this reports ErrNoLimits and the request omits the field.
 // Bedrock's control plane publishes no limits either — its model cards
 // alone state them — and its Responses API takes the same optional
-// max_output_tokens, so it reports ErrNoLimits too. Z.ai's list of models
-// states none, but its Messages API requires the ceiling, so its models'
-// are declared from their pages.
+// max_output_tokens, so it reports ErrNoLimits too. The Messages API
+// requires the ceiling, so the models on Z.ai's and OpenRouter's copies of
+// it carry theirs in their declarations.
 func ModelLimits(ctx context.Context, model Model) (Limits, error) {
 	if model.API == APIGoogleGenerateContent {
 		return googleModelLimits(ctx, model)
 	}
-	if model.API == APIZaiMessages {
-		m, ok := zaiModels[model.ID]
+	if compatibleAPI(model.API) {
+		m, ok := model.compatible()
 		if !ok {
 			return Limits{}, fmt.Errorf("model limits: %s: %w", model.ID, ErrModelNotFound)
 		}

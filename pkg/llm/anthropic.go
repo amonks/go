@@ -26,6 +26,8 @@ type anthropicRequest struct {
 	Temperature  *float64               `json:"temperature,omitzero"`
 	Thinking     *anthropicThinking     `json:"thinking,omitzero"`
 	OutputConfig *anthropicOutputConfig `json:"output_config,omitzero"`
+	// Route is an OpenRouter call's (RouteFor), nil on every other API.
+	*Route `json:",inline"`
 }
 
 // anthropicOutputConfig carries the effort level for models that use
@@ -189,14 +191,21 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 	}
 
 	baseURL := cmp.Or(model.BaseURL, "https://api.anthropic.com")
-	if model.API == APIZaiMessages {
+	switch model.API {
+	case APIZaiMessages:
 		baseURL = cmp.Or(model.BaseURL, "https://api.z.ai/api/anthropic")
+	case APIOpenRouterMessages:
+		baseURL = cmp.Or(model.BaseURL, "https://openrouter.ai/api")
 	}
 
 	headers := map[string]string{
 		"anthropic-version": anthropicAPIVersion,
 	}
-	if model.APIKey != "" {
+	switch {
+	case model.APIKey == "":
+	case model.API == APIOpenRouterMessages:
+		headers["Authorization"] = "Bearer " + model.APIKey
+	default:
 		headers["x-api-key"] = model.APIKey
 	}
 	var betas []string
@@ -221,8 +230,11 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 
 // messagesVendor names who answers the Messages wire, for an error.
 func messagesVendor(api API) string {
-	if api == APIZaiMessages {
+	switch api {
+	case APIZaiMessages:
 		return "z.ai"
+	case APIOpenRouterMessages:
+		return "openrouter"
 	}
 	return "anthropic"
 }
@@ -237,6 +249,15 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 
 	if len(req.System) == 0 {
 		anthropicReq.System = nil
+	}
+	if model.API == APIOpenRouterMessages {
+		// An undeclared model has no route, and unrouted it could be
+		// served by any host at any price.
+		route, ok := RouteFor(model.ID)
+		if !ok {
+			return anthropicRequest{}, fmt.Errorf("llm: no hosts are declared for %s on OpenRouter", model.ID)
+		}
+		anthropicReq.Route = &route
 	}
 	if model.ReadsTextAlone() && requestHasImages(req) {
 		return anthropicRequest{}, fmt.Errorf("llm: %s reads text alone; the request carries an image", model.ID)
@@ -266,8 +287,8 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// {type: "adaptive"} with an output_config effort level instead, and
 	// also restrict sampling parameters like temperature.
 	switch {
-	case model.API == APIZaiMessages:
-		if anthropicReq.Thinking, anthropicReq.OutputConfig, err = zaiThinkingRequest(model, opts.ThinkingLevel); err != nil {
+	case compatibleAPI(model.API):
+		if anthropicReq.Thinking, anthropicReq.OutputConfig, err = compatibleThinkingRequest(model, opts.ThinkingLevel); err != nil {
 			return anthropicRequest{}, err
 		}
 	case opts.ThinkingLevel == ThinkingOff:
@@ -355,7 +376,7 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// the pair, suppressing its thinking in the forced-tool response.
 	if req.ToolChoice != "" {
 		switch {
-		case model.API == APIZaiMessages || modelRejectsForcedTools(model.ID):
+		case compatibleAPI(model.API) || modelRejectsForcedTools(model.ID):
 			return anthropicRequest{}, fmt.Errorf("llm: %s cannot take a forced tool (%s)", model.ID, req.ToolChoice)
 		case !modelIsHaiku55(model.ID) && opts.ThinkingLevel != ThinkingOff && (opts.ThinkingLevel != "" || modelUsesAdaptiveThinking(model.ID)):
 			return anthropicRequest{}, fmt.Errorf("llm: a forced tool (%s) needs ThinkingOff: the API refuses tool_choice beside extended thinking", req.ToolChoice)
