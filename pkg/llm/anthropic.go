@@ -197,10 +197,7 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 	}
 
 	baseURL := cmp.Or(model.BaseURL, "https://api.anthropic.com")
-	switch model.API {
-	case APIZaiMessages:
-		baseURL = cmp.Or(model.BaseURL, "https://api.z.ai/api/anthropic")
-	case APIOpenRouterMessages:
+	if model.API == APIOpenRouterMessages {
 		baseURL = cmp.Or(model.BaseURL, "https://openrouter.ai/api")
 	}
 
@@ -236,10 +233,7 @@ func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamO
 
 // messagesVendor names who answers the Messages wire, for an error.
 func messagesVendor(api API) string {
-	switch api {
-	case APIZaiMessages:
-		return "z.ai"
-	case APIOpenRouterMessages:
+	if api == APIOpenRouterMessages {
 		return "openrouter"
 	}
 	return "anthropic"
@@ -291,8 +285,8 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// {type: "adaptive"} with an output_config effort level instead, and
 	// also restrict sampling parameters like temperature.
 	switch {
-	case compatibleAPI(model.API):
-		if anthropicReq.Thinking, anthropicReq.OutputConfig, err = compatibleThinkingRequest(model, opts.ThinkingLevel); err != nil {
+	case model.API == APIOpenRouterMessages:
+		if anthropicReq.Thinking, anthropicReq.OutputConfig, err = openRouterThinkingRequest(model, opts.ThinkingLevel); err != nil {
 			return anthropicRequest{}, err
 		}
 	case opts.ThinkingLevel == ThinkingOff:
@@ -380,7 +374,7 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 	// the pair, suppressing its thinking in the forced-tool response.
 	if req.ToolChoice != "" {
 		switch {
-		case compatibleAPI(model.API) || modelRejectsForcedTools(model.ID):
+		case model.API == APIOpenRouterMessages || modelRejectsForcedTools(model.ID):
 			return anthropicRequest{}, fmt.Errorf("llm: %s cannot take a forced tool (%s)", model.ID, req.ToolChoice)
 		case !modelIsHaiku55(model.ID) && opts.ThinkingLevel != ThinkingOff && (opts.ThinkingLevel != "" || modelUsesAdaptiveThinking(model.ID)):
 			return anthropicRequest{}, fmt.Errorf("llm: a forced tool (%s) needs ThinkingOff: the API refuses tool_choice beside extended thinking", req.ToolChoice)
@@ -960,7 +954,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 				if u.Cost != nil && *u.Cost >= 0 {
 					partial.Usage.ChargedUSD = u.Cost
 				}
-				// Z.ai's start counts no prompt, a placeholder, and its
+				// OpenRouter's start counts no prompt, a placeholder, and its
 				// delta states the whole usage. Anthropic's start has
 				// already counted it: no call's prompt is empty.
 				if partial.Usage.Input+partial.Usage.CacheRead+partial.Usage.CacheWrite == 0 {

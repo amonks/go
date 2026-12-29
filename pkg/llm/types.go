@@ -26,10 +26,6 @@ const (
 	// API on bedrock-runtime: the Responses wire, carrying the models
 	// Bedrock serves, under their own declarations.
 	APIBedrockResponses API = "bedrock-responses"
-	// APIZaiMessages is Z.ai's Anthropic-compatible Messages API: the
-	// Messages wire, carrying Z.ai's GLM models, under their own
-	// declarations.
-	APIZaiMessages API = "zai-messages"
 	// APIOpenRouterMessages is OpenRouter's Anthropic-compatible Messages
 	// API: the Messages wire, carrying other makers' models on hosts
 	// OpenRouter chooses (RouteFor).

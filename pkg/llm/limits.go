@@ -37,6 +37,19 @@ type Limits struct {
 	MaxTokens     int
 }
 
+// ContextWindow is the context window, in tokens, of a model the package
+// declares on api with its window — Bedrock's and OpenRouter's — and false
+// for any other. llmproxy's pass-throughs bound a request's size by it, and
+// a harness that doesn't know the model is told it.
+func ContextWindow(api API, id string) (int, bool) {
+	if api == APIBedrockResponses {
+		m, ok := bedrockModels[id]
+		return m.window, ok
+	}
+	c, ok := Model{API: api, ID: id}.openRouter()
+	return c.window, ok
+}
+
 // ModelLimits asks the provider for the model's published limits, so
 // that Model.ContextWindow and Model.MaxTokens can carry the provider's
 // figures rather than ones kept by hand. Anthropic and Google expose these
@@ -46,14 +59,14 @@ type Limits struct {
 // Bedrock's control plane publishes no limits either — its model cards
 // alone state them — and its Responses API takes the same optional
 // max_output_tokens, so it reports ErrNoLimits too. The Messages API
-// requires the ceiling, so the models on Z.ai's and OpenRouter's copies of
-// it carry theirs in their declarations.
+// requires the ceiling, so OpenRouter's models carry theirs in their
+// declarations.
 func ModelLimits(ctx context.Context, model Model) (Limits, error) {
 	if model.API == APIGoogleGenerateContent {
 		return googleModelLimits(ctx, model)
 	}
-	if compatibleAPI(model.API) {
-		m, ok := model.compatible()
+	if model.API == APIOpenRouterMessages {
+		m, ok := model.openRouter()
 		if !ok {
 			return Limits{}, fmt.Errorf("model limits: %s: %w", model.ID, ErrModelNotFound)
 		}

@@ -35,7 +35,7 @@ func bedrockModelKnown(id string) bool {
 }
 
 // ReadsTextAlone reports whether the package knows the model takes no
-// image input — a declared Bedrock, Z.ai or OpenRouter model whose page names text
+// image input — a declared Bedrock or OpenRouter model whose page names text
 // as its only input modality — and so refuses a request carrying one
 // before sending it. Like SupportsToolChoice it states a known
 // restriction: an unknown model gets no such claim, and the provider
@@ -45,7 +45,7 @@ func (m Model) ReadsTextAlone() bool {
 		model, ok := bedrockModels[m.ID]
 		return ok && !model.images
 	}
-	c, ok := m.compatible()
+	c, ok := m.openRouter()
 	return ok && !c.images
 }
 

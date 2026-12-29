@@ -1,5 +1,29 @@
 package llm
 
+import (
+	"fmt"
+	"slices"
+)
+
+// openRouterModel is one model as the package declares it on OpenRouter's
+// Anthropic-compatible Messages API (openRouterModels).
+type openRouterModel struct {
+	// efforts are the reasoning levels it takes, low to high, by
+	// OpenRouter's names, which the Messages API takes as
+	// output_config.effort.
+	efforts []string
+	// off: its thinking can be disabled ({"type": "disabled"}).
+	off    bool
+	images bool
+	// window and output are its context window and output ceiling, in
+	// tokens.
+	window int
+	output int
+	// precision is the one its maker releases it at, as OpenRouter labels
+	// it, which a host has to serve it at.
+	precision string
+}
+
 // openRouterModels are the models the package declares on OpenRouter's
 // Anthropic-compatible Messages API, by OpenRouter's slug. OpenRouter lists
 // hundreds; one is declared here because the owner asked for it, never
@@ -14,12 +38,48 @@ package llm
 //     releases it at fp8 with the expert layers at 4 bits
 //     (https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214). No
 //     label OpenRouter has says that; fp8 is the one that promises no less.
-var openRouterModels = map[string]compatibleModel{
+var openRouterModels = map[string]openRouterModel{
 	"deepseek/deepseek-v4.1-flash-1214": {
 		efforts: []string{"low", "high", "max"},
 		off:     true, images: true, window: 1_048_576, output: 943_718,
 		precision: "fp8",
 	},
+}
+
+// openRouter is the model's declaration on OpenRouter, false for a model of
+// any other API and for one nobody declared.
+func (m Model) openRouter() (openRouterModel, bool) {
+	if m.API != APIOpenRouterMessages {
+		return openRouterModel{}, false
+	}
+	c, ok := openRouterModels[m.ID]
+	return c, ok
+}
+
+// takes reports whether the model takes level: off where its thinking can
+// be disabled, an effort where it is listed. The zero model, an unknown
+// one's, promises nothing.
+func (c openRouterModel) takes(level ThinkingLevel) bool {
+	if level == ThinkingOff {
+		return c.off
+	}
+	return slices.Contains(c.efforts, string(level))
+}
+
+// openRouterThinkingRequest is how OpenRouter's Messages endpoint is asked
+// for level: disabled, or adaptive at the effort, as Claude Code sends it.
+// An empty level sends neither, leaving the model's default.
+func openRouterThinkingRequest(model Model, level ThinkingLevel) (*anthropicThinking, *anthropicOutputConfig, error) {
+	c, _ := model.openRouter()
+	switch {
+	case level == "":
+		return nil, nil, nil
+	case !c.takes(level):
+		return nil, nil, fmt.Errorf("%s model %s does not support thinking level %q", messagesVendor(model.API), model.ID, level)
+	case level == ThinkingOff:
+		return &anthropicThinking{Type: "disabled"}, nil, nil
+	}
+	return &anthropicThinking{Type: "adaptive"}, &anthropicOutputConfig{Effort: string(level)}, nil
 }
 
 // A Route is what a call to OpenRouter says about who may serve it and what

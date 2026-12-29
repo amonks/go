@@ -107,8 +107,8 @@ func responsesReasoningEffort(m Model, level ThinkingLevel) (string, error) {
 
 // SupportsThinkingLevel reports whether an adapter can honor the requested
 // setting. An empty level always leaves the provider's default in charge.
-// Unknown OpenAI, Bedrock, Z.ai and OpenRouter model names cannot promise explicit
-// reasoning settings.
+// Unknown OpenAI, Bedrock and OpenRouter model names cannot promise
+// explicit reasoning settings.
 // Manual Anthropic budgets must fit MaxTokens when that ceiling is known.
 func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	if level == "" {
@@ -121,8 +121,8 @@ func (m Model) SupportsThinkingLevel(level ThinkingLevel) bool {
 	case APIOpenAIResponses, APIBedrockResponses:
 		_, err := responsesReasoningEffort(m, level)
 		return err == nil
-	case APIZaiMessages, APIOpenRouterMessages:
-		c, _ := m.compatible()
+	case APIOpenRouterMessages:
+		c, _ := m.openRouter()
 		return c.takes(level)
 	case APIAnthropicMessages:
 		return anthropicTakesLevel(m, level)
@@ -151,18 +151,4 @@ func (m Model) ThinkingLevels() []ThinkingLevel {
 		}
 	}
 	return levels
-}
-
-// ThinkingLevelServedAs is the level the model answers a request for
-// level at: level itself, unless its provider documents serving it as
-// another — GLM-5.2's page maps low and medium to high, xhigh to max,
-// and minimal to off. The request is still valid (SupportsThinkingLevel),
-// so a validator takes every level; a choice of levels offers those
-// served as themselves, since the others are the same choice twice.
-func (m Model) ThinkingLevelServedAs(level ThinkingLevel) ThinkingLevel {
-	c, _ := m.compatible()
-	if as, ok := c.servedAs[level]; ok {
-		return as
-	}
-	return level
 }

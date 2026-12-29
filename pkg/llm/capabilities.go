@@ -56,9 +56,8 @@ var anthropicModels = []string{
 
 // DeclaredModels lists, sorted, the model families the package declares
 // for api: the ids SupportsStructuredOutput accepts, without the dated
-// snapshots it also accepts; on Z.ai's and OpenRouter's, where the package
-// claims no structured output, the models declared there
-// (compatibleModels). Provider listings name models this package cannot
+// snapshots it also accepts; on OpenRouter's, where the package claims no
+// structured output, the models declared there (openRouterModels). Provider listings name models this package cannot
 // drive, so a host that offers "any declared model" — and has to price,
 // or otherwise serve, each one — walks this rather than the provider's
 // list.
@@ -71,8 +70,8 @@ func DeclaredModels(api API) []string {
 		ids = slices.Collect(maps.Keys(openAIModels))
 	case APIBedrockResponses:
 		ids = slices.Collect(maps.Keys(bedrockModels))
-	case APIZaiMessages, APIOpenRouterMessages:
-		ids = slices.Collect(maps.Keys(compatibleModels[api]))
+	case APIOpenRouterMessages:
+		ids = slices.Collect(maps.Keys(openRouterModels))
 	case APIGoogleGenerateContent:
 		ids = slices.Collect(maps.Keys(googleModels))
 	}
@@ -82,9 +81,9 @@ func DeclaredModels(api API) []string {
 
 // SupportsStructuredOutput reports documented native JSON-schema output
 // support, independently of forced tool execution and thinking settings.
-// Z.ai documents none on its Messages API, and the package has proven none
-// on OpenRouter's, whose support is each host's, so no model on either
-// claims it — which is also what keeps them out of llmproxy's tiers.
+// The package has proven none on OpenRouter, whose support is each host's,
+// so no model there claims it — which is also what keeps them out of
+// llmproxy's tiers.
 func (m Model) SupportsStructuredOutput() bool {
 	switch m.API {
 	case APIGoogleGenerateContent:
