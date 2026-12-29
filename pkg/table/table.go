@@ -25,8 +25,6 @@ import (
 	"golang.org/x/term"
 )
 
-const cellMaxWidth = 50
-const cellEllipsis = "..."
 const columnPadding = 2
 
 var viewportWidth = detectViewportWidth
@@ -52,35 +50,9 @@ func CellWidth(value string) int {
 	return displayWidth(normalizeCell(value))
 }
 
-// CellMaxWidth reports the default maximum width for table cells.
-func CellMaxWidth() int {
-	return cellMaxWidth
-}
-
 // ColumnPaddingWidth reports the padding between columns.
 func ColumnPaddingWidth() int {
 	return columnPadding
-}
-
-// Builder collects rows and renders a formatted table.
-type Builder struct {
-	headers []string
-	rows    [][]string
-}
-
-// NewBuilder returns a builder with preallocated rows.
-func NewBuilder(headers []string, capacity int) *Builder {
-	return &Builder{headers: headers, rows: make([][]string, 0, capacity)}
-}
-
-// AddRow appends a row to the table.
-func (b *Builder) AddRow(row []string) {
-	b.rows = append(b.rows, row)
-}
-
-// String renders the table output.
-func (b *Builder) String() string {
-	return Format(b.headers, b.rows)
 }
 
 // Format renders headers and rows as an aligned table: a line for the
@@ -198,8 +170,8 @@ func format(headers []string, rows [][]string, width int) string {
 	return b.String()
 }
 
-// columnEllipsis ends a cell Format cuts to its column: one column wide,
-// where TruncateCell's "..." is three.
+// columnEllipsis ends a cell Format cuts to its column. It is one column
+// wide.
 const columnEllipsis = "…"
 
 // fitLine makes a line exactly width columns wide. Measured cell by cell
@@ -320,34 +292,6 @@ func cutCell(cell string, max int, tail string) string {
 	kept := truncateVisible(cell, max-displayWidth(tail))
 	styling := strings.Join(sgrSeq.FindAllString(cell[len(kept):], -1), "")
 	return normalizeCell(kept + tail + styling)
-}
-
-// TruncateCell limits cell width while preserving visible characters.
-func TruncateCell(value string) string {
-	return TruncateCellToWidth(value, cellMaxWidth)
-}
-
-// TruncateCellToWidth limits cell width while preserving visible characters.
-func TruncateCellToWidth(value string, max int) string {
-	value = normalizeCell(value)
-	if max <= 0 {
-		return ""
-	}
-	if displayWidth(value) <= max {
-		return value
-	}
-
-	ellipsisWidth := displayWidth(cellEllipsis)
-	if max <= ellipsisWidth {
-		return truncateVisible(cellEllipsis, max)
-	}
-
-	// The longest start of the cell, cut between characters, that leaves
-	// room for the ellipsis. Its clusters are measured as displayWidth
-	// measures the whole, and a dot of the ellipsis can only join the
-	// last of them narrower (a prepended mark), so the cell fits.
-	// Normalized again so a style the cut dropped the reset of is closed.
-	return normalizeCell(truncateVisible(value, max-ellipsisWidth) + cellEllipsis)
 }
 
 func displayWidth(value string) int {

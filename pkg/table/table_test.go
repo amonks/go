@@ -6,50 +6,20 @@ import (
 	"testing"
 )
 
-func TestTruncateCellCountsRunes(t *testing.T) {
-	value := strings.Repeat("a", cellMaxWidth-1) + "\u00e9"
-
-	got := TruncateCell(value)
-
-	if got != value {
-		t.Fatalf("expected value to remain untruncated, got %q", got)
-	}
-}
-
-func TestTruncateCellNormalizesLineBreaks(t *testing.T) {
-	value := "Hello\nWorld\r\nAgain\tTab"
-
-	got := TruncateCell(value)
-
-	if got != "Hello World Again Tab" {
-		t.Fatalf("expected line breaks to normalize, got %q", got)
-	}
-}
-
-func TestTruncateCellIgnoresANSICodes(t *testing.T) {
-	value := "\x1b[1m\x1b[36m" + strings.Repeat("a", cellMaxWidth) + "\x1b[0m"
-
-	got := TruncateCell(value)
-
-	if got != value {
-		t.Fatalf("expected value to remain untruncated, got %q", got)
-	}
-}
-
 // A cell is data, often somebody else's: every control in it but SGR
 // styling is shown as a replacement character, never sent to the
 // terminal, and counts as one column; a style the cell sets ends with
 // the cell.
 func TestCellsCarryNoControlSequences(t *testing.T) {
-	value := "\x1b]52;c;cHduZWQ=\x07\x1b[1m" + strings.Repeat("a", cellMaxWidth-6) + "\u009b2J\x7f"
+	value := "\x1b]52;c;cHduZWQ=\x07\x1b[1m" + strings.Repeat("a", 44) + "\u009b2J\x7f"
 
-	got := TruncateCell(value)
+	got := cutCell(normalizeCell(value), 50, columnEllipsis)
 
 	if strings.ContainsAny(got, "\x07\x7f\u009b") || strings.Contains(got, "\x1b]") {
 		t.Fatalf("control characters reached the cell: %q", got)
 	}
-	if !strings.HasSuffix(got, cellEllipsis+"\x1b[0m") || CellWidth(got) != cellMaxWidth {
-		t.Fatalf("cell = %q (width %d), want it truncated to %d and its style closed", got, CellWidth(got), cellMaxWidth)
+	if !strings.HasSuffix(got, columnEllipsis+"\x1b[0m") || CellWidth(got) != 50 {
+		t.Fatalf("cell = %q (width %d), want it cut to 50 and its style closed", got, CellWidth(got))
 	}
 	out := Format([]string{"COL", "NEXT"}, [][]string{{"\x1b[8mhidden\x1b[2J", "shown"}})
 	if strings.Contains(out, "\x1b[2J") {
@@ -116,22 +86,22 @@ func TestPrintableStyled(t *testing.T) {
 // characters as a reader sees them: a variation selector makes ☺ two
 // columns though each of its runes alone is narrower, and a joined emoji
 // or a letter with its accent is kept whole or not at all.
-func TestTruncateCellToWidthMeasuresClusters(t *testing.T) {
+func TestCutCellMeasuresClusters(t *testing.T) {
 	for _, c := range []struct {
 		in    string
 		width int
 		want  string
 	}{
-		{"☺\ufe0f☺\ufe0f☺\ufe0f", 5, "☺\ufe0f..."},
-		{"☺\ufe0f\x1b[31", 4, "..."},
+		{"☺\ufe0f☺\ufe0f☺\ufe0f", 3, "☺\ufe0f…"},
+		{"☺\ufe0f\x1b[31", 2, "…"},
 		// A joined emoji is one character: it is kept whole or not at
 		// all, never cut after its joiner.
-		{"👨\u200d👩abcd", 5, "👨\u200d👩..."},
-		{"e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301", 5, "e\u0301e\u0301..."},
+		{"👨\u200d👩abcd", 3, "👨\u200d👩…"},
+		{"e\u0301e\u0301e\u0301e\u0301e\u0301e\u0301", 3, "e\u0301e\u0301…"},
 	} {
-		got := TruncateCellToWidth(c.in, c.width)
+		got := cutCell(normalizeCell(c.in), c.width, columnEllipsis)
 		if got != c.want || CellWidth(got) > c.width {
-			t.Errorf("TruncateCellToWidth(%q, %d) = %q (width %d), want %q", c.in, c.width, got, CellWidth(got), c.want)
+			t.Errorf("cutCell(%q, %d) = %q (width %d), want %q", c.in, c.width, got, CellWidth(got), c.want)
 		}
 	}
 }

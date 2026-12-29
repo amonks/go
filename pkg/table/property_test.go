@@ -224,69 +224,61 @@ func TestPrintableStyledKeepsStyling(t *testing.T) {
 	})
 }
 
-// A truncated cell fits: its display width is at most the width asked
+// A cut cell fits: its display width is at most the width asked
 // for, it is a closed cell (no control but SGR, any style it sets reset
-// at its end), and truncating it again changes nothing. A CLI sizing a
-// column with TruncateCell (ii's titles) relies on the cell not running
-// past it. A thousand cases, since the cell that overruns (a variation
+// at its end), and cutting it again changes nothing. Format relies on the
+// cell not running past its column. A thousand cases, since the cell that overruns (a variation
 // selector widening the character before it) is a narrow corner.
-func TestTruncateCellToWidthFits(t *testing.T) {
+func TestCutCellFits(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		s := hegel.Draw(ht, awkward)
 		limit := hegel.Draw(ht, hegel.Integers(-2, 24))
-		out := TruncateCellToWidth(s, limit)
+		out := cutCell(normalizeCell(s), limit, columnEllipsis)
 		if w := CellWidth(out); w > max(limit, 0) {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q, %d columns wide", s, limit, out, w)
+			ht.Fatalf("cutCell(%q, %d) = %q, %d columns wide", s, limit, out, w)
 		}
 		if strings.ContainsAny(out, "\n\t") || !inert(sgrRE.ReplaceAllString(out, "")) {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q carries a control", s, limit, out)
+			ht.Fatalf("cutCell(%q, %d) = %q carries a control", s, limit, out)
 		}
 		if sgrRE.MatchString(out) && !strings.HasSuffix(out, sgrReset) {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q leaves its style set", s, limit, out)
+			ht.Fatalf("cutCell(%q, %d) = %q leaves its style set", s, limit, out)
 		}
-		if again := TruncateCellToWidth(out, limit); again != out {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q, then %q", s, limit, out, again)
+		if again := cutCell(normalizeCell(out), limit, columnEllipsis); again != out {
+			ht.Fatalf("cutCell(%q, %d) = %q, then %q", s, limit, out, again)
 		}
 	}, cases(1000)...)
 }
 
-// Truncation only cuts, and only between characters as a reader sees
+// A cut only cuts, and only between characters as a reader sees
 // them: a cell that fits is the whole cell, and a cell that doesn't is
 // the longest start of its visible text that leaves room for the
 // ellipsis, ending at a grapheme cluster boundary (never inside a joined
-// emoji or between a letter and its accent), followed by the ellipsis
-// (or as much of the ellipsis as fits).
-func TestTruncateCellToWidthKeepsAPrefix(t *testing.T) {
+// emoji or between a letter and its accent), followed by the ellipsis.
+func TestCutCellKeepsAPrefix(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
 		s := hegel.Draw(ht, awkward)
 		// A limit up to the cell's own width, so nearly every case cuts.
 		limit := 1 + hegel.Draw(ht, hegel.Integers(0, max(CellWidth(s)-1, 0)))
-		whole := TruncateCellToWidth(s, 1<<20)
-		out := TruncateCellToWidth(s, limit)
+		whole := normalizeCell(s)
+		out := cutCell(normalizeCell(s), limit, columnEllipsis)
 		if CellWidth(s) <= limit {
 			if out != whole {
-				ht.Fatalf("TruncateCellToWidth(%q, %d) = %q; it fits, so it should be %q", s, limit, out, whole)
+				ht.Fatalf("cutCell(%q, %d) = %q; it fits, so it should be %q", s, limit, out, whole)
 			}
 			return
 		}
 		visible := sgrRE.ReplaceAllString(out, "")
-		if limit <= len(cellEllipsis) {
-			if visible != cellEllipsis[:limit] {
-				ht.Fatalf("TruncateCellToWidth(%q, %d) = %q, want %q", s, limit, out, cellEllipsis[:limit])
-			}
-			return
-		}
-		kept, ok := strings.CutSuffix(visible, cellEllipsis)
+		kept, ok := strings.CutSuffix(visible, columnEllipsis)
 		wholeText := sgrRE.ReplaceAllString(whole, "")
 		if !ok || !strings.HasPrefix(wholeText, kept) {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q is not a prefix of %q and the ellipsis", s, limit, out, whole)
+			ht.Fatalf("cutCell(%q, %d) = %q is not a prefix of %q and the ellipsis", s, limit, out, whole)
 		}
 		if !clusterBoundary(wholeText, len(kept)) {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q cuts %q inside a character", s, limit, out, whole)
+			ht.Fatalf("cutCell(%q, %d) = %q cuts %q inside a character", s, limit, out, whole)
 		}
 		// And the longest such start: one character more would not fit.
-		if next := clusterAt(wholeText, len(kept)); CellWidth(kept+next+cellEllipsis) <= limit {
-			ht.Fatalf("TruncateCellToWidth(%q, %d) = %q, but %q fits too", s, limit, out, kept+next+cellEllipsis)
+		if next := clusterAt(wholeText, len(kept)); CellWidth(kept+next+columnEllipsis) <= limit {
+			ht.Fatalf("cutCell(%q, %d) = %q, but %q fits too", s, limit, out, kept+next+columnEllipsis)
 		}
 	}, cases(1000)...)
 }
@@ -336,7 +328,7 @@ func formatModel(headers []string, rows [][]string, width int) string {
 	for i, row := range table {
 		cells[i] = make([]string, columns)
 		for j := range row {
-			cells[i][j] = TruncateCellToWidth(row[j], 1<<20)
+			cells[i][j] = normalizeCell(row[j])
 		}
 	}
 	widths := make([]int, columns)
@@ -485,7 +477,7 @@ func drawTable(ht *hegel.T) ([]string, [][]string) { return drawAnyTable(ht, sta
 // a two-column emoji, and a prepended mark (U+0600) closing one swallows
 // the space after it.
 func standsAlone(cell string) bool {
-	v := sgrRE.ReplaceAllString(TruncateCellToWidth(cell, 1<<20), "")
+	v := sgrRE.ReplaceAllString(normalizeCell(cell), "")
 	w := displayWidth(v)
 	return displayWidth(" "+v) == w+1 && displayWidth(v+" ") == w+1
 }
