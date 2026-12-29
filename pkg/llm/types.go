@@ -31,8 +31,8 @@ const (
 	// declarations.
 	APIZaiMessages API = "zai-messages"
 	// APIOpenRouterMessages is OpenRouter's Anthropic-compatible Messages
-	// API: the Messages wire, carrying other makers' models on the hosts
-	// their declarations name (RouteFor).
+	// API: the Messages wire, carrying other makers' models on hosts
+	// OpenRouter chooses (RouteFor).
 	APIOpenRouterMessages API = "openrouter-messages"
 	// APIGoogleGenerateContent is the Gemini Developer API.
 	APIGoogleGenerateContent API = "google-generate-content"
@@ -91,6 +91,10 @@ type AssistantMessage struct {
 	// since they were produced or they came from another model. Not
 	// carried on the gateway wire: the gateway records it.
 	ThinkingDropped int
+	// Host is who served the call where the provider hands it to others,
+	// as OpenRouter does, by its name for them; "" where the provider
+	// serves it. Not carried on the gateway wire: the gateway records it.
+	Host string
 }
 
 func (AssistantMessage) message() {}
@@ -177,6 +181,10 @@ type Usage struct {
 	CacheWrite int // Tokens written to cache
 	Total      int // Total tokens
 	Cost       UsageCost
+	// ChargedUSD is what the provider says it charged for the call, nil
+	// from one that states only tokens. OpenRouter states it: its hosts
+	// charge different prices, so its tokens alone don't say.
+	ChargedUSD *float64 `json:",omitzero"`
 }
 
 // UsageCost contains the monetary cost breakdown.

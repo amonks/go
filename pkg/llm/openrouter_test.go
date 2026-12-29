@@ -6,16 +6,15 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
 const deepseek1214 = "deepseek/deepseek-v4.1-flash-1214"
 
 // Each OpenRouter model is declared with what OpenRouter's catalog says of
-// it, and with the hosts that may serve it: a model with none would be
-// routed to any host at any price.
+// it, and the route leaves the host to OpenRouter.
 func TestOpenRouterDeclarations(t *testing.T) {
 	if got := DeclaredModels(APIOpenRouterMessages); !slices.Equal(got, []string{deepseek1214}) {
 		t.Errorf("DeclaredModels(openrouter) = %v", got)
@@ -30,19 +29,23 @@ func TestOpenRouterDeclarations(t *testing.T) {
 	if m.ReadsTextAlone() || m.SupportsStructuredOutput() || m.SupportsToolChoice() {
 		t.Error("1214 reads images, and claims neither structured output nor a forced tool")
 	}
-	for _, id := range DeclaredModels(APIOpenRouterMessages) {
-		route, ok := RouteFor(id)
-		if !ok || len(route.Provider.Only) == 0 || route.Provider.Sort != "price" || !route.Provider.ZDR || route.Provider.DataCollection != "deny" || route.ServiceTier != "default" {
-			t.Errorf("%s routes %+v, %v; want named hosts sorted by price, zero retention, the standard tier", id, route, ok)
+	route, ok := RouteFor(deepseek1214)
+	if want := (RouteProvider{Quantizations: []string{"fp8"}, ZDR: true, DataCollection: "deny", RequireParameters: true}); !ok || !reflect.DeepEqual(route.Provider, want) || route.ServiceTier != "default" {
+		t.Errorf("route = %+v, want zero retention at the declared precision and the standard tier", route)
+	}
+	for id, m := range openRouterModels {
+		if m.precision == "" {
+			t.Errorf("%s states no precision, so a host may serve it at any", id)
 		}
 	}
-	if _, ok := RouteFor("glm-5.4"); ok {
-		t.Error("a model not declared on OpenRouter has a route")
+	if _, ok := RouteFor("someone/undeclared"); ok {
+		t.Error("an undeclared model has a route")
 	}
 }
 
 // A call streams over the Messages wire to OpenRouter's endpoint with its
-// key as a bearer, carrying its route.
+// key as a bearer, carrying its route, and the answer says who served it and
+// what it was charged.
 func TestOpenRouterStreams(t *testing.T) {
 	var body struct {
 		Model       string         `json:"model"`
@@ -69,11 +72,11 @@ func TestOpenRouterStreams(t *testing.T) {
 			t.Error(err)
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0}}}`+"\n\n"+
+		_, _ = io.WriteString(w, `data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":null},"provider":"Ionstream"}}`+"\n\n"+
 			`data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`+"\n\n"+
 			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}`+"\n\n"+
 			`data: {"type":"content_block_stop","index":0}`+"\n\n"+
-			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":5}}`+"\n\n"+
+			`data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":5,"cost":8.6e-7,"is_byok":false}}`+"\n\n"+
 			`data: {"type":"message_stop"}`+"\n\n")
 	}))
 	defer srv.Close()
@@ -95,7 +98,7 @@ func TestOpenRouterStreams(t *testing.T) {
 	if body.Model != deepseek1214 || body.Thinking.Type != "adaptive" || body.OutputConfig.Effort != "low" {
 		t.Errorf("sent %+v", body)
 	}
-	if only, _ := body.Provider["only"].([]any); len(only) != 2 || body.Provider["sort"] != "price" || body.Provider["zdr"] != true || body.Provider["data_collection"] != "deny" || body.ServiceTier != "default" {
+	if len(body.Provider) != 4 || !reflect.DeepEqual(body.Provider["quantizations"], []any{"fp8"}) || body.Provider["require_parameters"] != true || body.Provider["zdr"] != true || body.Provider["data_collection"] != "deny" || body.ServiceTier != "default" {
 		t.Errorf("routed %v at %q", body.Provider, body.ServiceTier)
 	}
 	if len(body.Plugins) != 1 || body.Plugins[0].ID != "file-parser" || body.Plugins[0].PDF.Engine != "cloudflare-ai" {
@@ -104,9 +107,7 @@ func TestOpenRouterStreams(t *testing.T) {
 	if msg.Usage.Input != 7 || msg.Usage.CacheRead != 3 || msg.Usage.Output != 5 {
 		t.Errorf("usage = %+v", msg.Usage)
 	}
-	// Unrouted, a model could be served by any host at any price.
-	model.ID = "deepseek/deepseek-v9"
-	if _, err := Stream(context.Background(), model, ask, StreamOptions{}); err == nil || !strings.Contains(err.Error(), "no hosts") {
-		t.Errorf("an undeclared model: %v, want a refusal", err)
+	if msg.Host != "Ionstream" || msg.Usage.ChargedUSD == nil || *msg.Usage.ChargedUSD != 8.6e-7 {
+		t.Errorf("served by %q for %v, want Ionstream's $8.6e-7", msg.Host, msg.Usage.ChargedUSD)
 	}
 }

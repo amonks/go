@@ -25,9 +25,10 @@ type compatibleModel struct {
 	images bool
 	window int
 	output int
-	// hosts are the OpenRouter endpoints that may serve the model
-	// (RouteFor); nil on a provider that serves its own models.
-	hosts []string
+	// precision is the one the model's maker releases it at, as OpenRouter
+	// labels it, which a host there has to serve it at; "" elsewhere, where
+	// the provider serves its own model.
+	precision string
 }
 
 // compatibleModels are the Anthropic-compatible Messages APIs the package

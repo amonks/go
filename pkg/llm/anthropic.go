@@ -161,6 +161,9 @@ type anthropicAPIMsg struct {
 	StopReason   string             `json:"stop_reason"`
 	StopSequence string             `json:"stop_sequence"`
 	Usage        anthropicUsage     `json:"usage"`
+	// Provider is the host serving the call, as OpenRouter's start names
+	// it. Anthropic's says nothing.
+	Provider string `json:"provider"`
 	// InputTransformations lists what the API changed in the request
 	// before the model read it; present with the block-binding beta.
 	InputTransformations []struct {
@@ -182,6 +185,9 @@ type anthropicUsage struct {
 	OutputTokens             int `json:"output_tokens"`
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitzero"`
 	CacheReadInputTokens     int `json:"cache_read_input_tokens,omitzero"`
+	// Cost is what the call was charged, in USD, which OpenRouter's
+	// closing usage states and Anthropic's doesn't.
+	Cost *float64 `json:"cost"`
 }
 
 func streamAnthropic(ctx context.Context, model Model, req Request, opts StreamOptions) (*StreamHandle, error) {
@@ -251,11 +257,9 @@ func convertToAnthropicRequest(model Model, req Request, opts StreamOptions) (an
 		anthropicReq.System = nil
 	}
 	if model.API == APIOpenRouterMessages {
-		// An undeclared model has no route, and unrouted it could be
-		// served by any host at any price.
 		route, ok := RouteFor(model.ID)
 		if !ok {
-			return anthropicRequest{}, fmt.Errorf("llm: no hosts are declared for %s on OpenRouter", model.ID)
+			return anthropicRequest{}, fmt.Errorf("llm: %s is not declared on OpenRouter, so nothing says which of its hosts may serve it", model.ID)
 		}
 		anthropicReq.Route = &route
 	}
@@ -840,6 +844,7 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 				partial.Usage.Output = event.Message.Usage.OutputTokens
 				partial.Usage.CacheRead = event.Message.Usage.CacheReadInputTokens
 				partial.Usage.CacheWrite = event.Message.Usage.CacheCreationInputTokens
+				partial.Host = event.Message.Provider
 				for _, tr := range event.Message.InputTransformations {
 					if tr.Type == "thinking_dropped" {
 						partial.ThinkingDropped++
@@ -952,6 +957,9 @@ func processAnthropicStream(ctx context.Context, body io.ReadCloser, model Model
 			}
 			if u := event.Usage; u != nil {
 				partial.Usage.Output = u.OutputTokens
+				if u.Cost != nil && *u.Cost >= 0 {
+					partial.Usage.ChargedUSD = u.Cost
+				}
 				// Z.ai's start counts no prompt, a placeholder, and its
 				// delta states the whole usage. Anthropic's start has
 				// already counted it: no call's prompt is empty.
